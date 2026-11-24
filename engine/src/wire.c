@@ -110,6 +110,18 @@ int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
         w_bytes(&w, d->val, PROP_COUNT);
         w_u8(&w, d->manual);
         w_u8(&w, d->fading);
+        /* running fades, relative to the sender's clock (format 2) */
+        for (uint32_t p = 0; p < PROP_COUNT; p++)
+        {
+            if (!(d->fading & (1u << p)))
+                continue;
+            const fade_t *f = &d->fade[p];
+            int32_t left = (int32_t)(f->end_ms - e->now_ms);
+            w_u8(&w, f->start);
+            w_u8(&w, f->target);
+            w_u32(&w, e->now_ms - f->start_ms);
+            w_u32(&w, left > 0 ? (uint32_t)left : 0);
+        }
     }
 
     w_u16(&w, e->sel_n);
@@ -147,7 +159,9 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
     rbuf_t r = {buf, len, 0, 0};
     char magic[4];
 
+    uint32_t now = e->now_ms; /* fades are rebuilt against the receiver's clock */
     engine_reset(e);
+    e->now_ms = now;
     r_bytes(&r, magic, 4);
     if (r.err || magic[0] != 'P' || magic[1] != 'T' || magic[2] != 'C' || magic[3] != 'S')
         return fail(e);
@@ -192,11 +206,23 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
         device_t *d = e->chan[c];
         r_bytes(&r, d->val, PROP_COUNT);
         d->manual = r_u8(&r);
-        d->fading = r_u8(&r); // display only; no fade timing is carried
+        d->fading = r_u8(&r);
         for (uint32_t p = 0; p < PROP_COUNT; p++)
         {
-            d->fade[p].start = d->fade[p].target = d->val[p];
-            d->fade[p].start_ms = d->fade[p].end_ms = 0;
+            fade_t *f = &d->fade[p];
+            if (d->fading & (1u << p))
+            {
+                f->start = r_u8(&r);
+                f->target = r_u8(&r);
+                uint32_t elapsed = r_u32(&r), left = r_u32(&r);
+                f->start_ms = now - elapsed;
+                f->end_ms = now + left;
+            }
+            else
+            {
+                f->start = f->target = d->val[p];
+                f->start_ms = f->end_ms = now;
+            }
         }
     }
 

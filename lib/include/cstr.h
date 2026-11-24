@@ -8,6 +8,7 @@ int snprintf(char *buf, uint32_t size, const char *fmt, ...);
 int strncpy(char *dest, const char *src, uint32_t n);
 void printk(const char *fmt, ...);
 void force_printk(const char *fmt, ...);
+extern void (*printk_hook)(const char *text); /* NULL = mini UART */
 int str_eq(const char *a, const char *b);
 int strn_eq(const char *a, const char *b, uint32_t n);
 char *strstr(const char *haystack, const char *needle);

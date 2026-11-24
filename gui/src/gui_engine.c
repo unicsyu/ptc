@@ -858,6 +858,46 @@ static void render_cmdline(gui_t *g, cmdline_t *cl)
     }
 }
 
+/* A centered box with one line per '\n'; the first line is the title. */
+static void render_modal(const char *text)
+{
+    char line[160];
+    int lines = 0, widest = 0, w = 0;
+    for (const char *p = text;; p++)
+    {
+        if (*p == '\n' || !*p)
+        {
+            lines++;
+            if (w > widest)
+                widest = w;
+            w = 0;
+            if (!*p)
+                break;
+        }
+        else
+            w++;
+    }
+    int bw = widest * FW + 4 * FW, bh = lines * ROW_H + 2 * FH;
+    int x0 = (RAW_FB_W - bw) / 2, y0 = (CMD_Y - bh) / 2;
+    gui_draw_rect(x0, y0, bw, bh, 0x101828);
+    gui_draw_frame(x0, y0, bw, bh, C_WARN);
+    int y = y0 + FH, n = 0;
+    for (const char *p = text; *p;)
+    {
+        uint32_t k = 0;
+        while (p[k] && p[k] != '\n' && k + 1 < sizeof(line))
+            k++;
+        memcpy(line, p, k);
+        line[k] = 0;
+        gui_draw_string(line, x0 + 2 * FW, y, n == 0 ? C_WARN : C_TEXT);
+        y += ROW_H;
+        n++;
+        p += k;
+        if (*p == '\n')
+            p++;
+    }
+}
+
 void gui_render(gui_t *g, show_engine_t *e, cmdline_t *cl)
 {
     gui_cls(C_BG);
@@ -879,4 +919,6 @@ void gui_render(gui_t *g, show_engine_t *e, cmdline_t *cl)
     }
     if (cl)
         render_cmdline(g, cl);
+    if (g->modal)
+        render_modal(g->modal);
 }

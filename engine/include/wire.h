@@ -2,20 +2,23 @@
 #define WIRE_H
 /*
  * Explicit little-endian serialization of the persistent show state (F30).
- * Used for save files and the FULL_STATE message. Fades are live state and
- * are not serialized; each channel carries its manual/fading masks for display.
+ * Used for save files and the STATE message. Running fades are carried
+ * relative to the sender's clock (elapsed / remaining ms) and rebuilt against
+ * the receiver's e->now_ms, so the host mirror animates them without any
+ * clock sync.
  *
  * Layout (all integers little-endian):
  *   "PTCS" u16 format  u32 version  u32 current_cue
  *   u16 n_types   { u16 id u8 n_defaults u16 chan_count u16 offset[PROP_COUNT]
  *                   u16 pan_range u16 tilt_range { u16 off u8 val }*n_defaults }
- *   u16 n_chans   { u16 chan u16 type u16 address u8 val[PROP_COUNT] u8 manual u8 fading }
+ *   u16 n_chans   { u16 chan u16 type u16 address u8 val[PROP_COUNT] u8 manual u8 fading
+ *                   { u8 start u8 target u32 elapsed_ms u32 remaining_ms } per fading prop }
  *   u16 n_sel     { u16 chan }
  *   u32 n_cues    { u32 number u32 time_ms u32 n_vals { u16 chan u8 prop u8 value } }
  */
 #include "engine.h"
 
-#define WIRE_FORMAT 1
+#define WIRE_FORMAT 2
 
 typedef struct
 {
@@ -44,7 +47,8 @@ void r_bytes(rbuf_t *r, void *p, uint32_t n);
 
 /* Returns bytes written, or -1 if cap is too small. buf == NULL returns the size needed. */
 int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap);
-/* Replaces e's contents. Returns 0, or -1 on malformed input (e is then reset). */
+/* Replaces e's contents (keeps e->now_ms, the base for fades). Returns 0, or -1
+ * on malformed input (e is then reset). */
 int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len);
 
 #endif

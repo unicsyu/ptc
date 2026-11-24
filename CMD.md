@@ -40,7 +40,7 @@ These keys never enter the buffer.
 | ← → | Patch tab: Channels / Types sub-view |
 | Ctrl+F / Ctrl+B | Scroll a page down / up |
 | F10 | Debug: show the raw key bytes under the command line (U12) |
-| F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi <repo>/main.bin`) with stdin = `/dev/null`, and reads the tty from its output. |
+| F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi --reboot <repo>/main.bin`, which power-cycles the Pi first) with stdin = `/dev/null`, and reads the tty from its output. |
 
 Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selection is `!`. None of the three can be typed.
 
@@ -203,4 +203,31 @@ The UI is in `gui/` (platform independent, 1280×720 logical, 8×16 font). Top t
 Strings drawn by the GUI may carry ANSI SGR color codes (`\x1b[<n>m`, n = 0, 39, 30–37, 90–97; F27).
 
 The host window scale is `--scale N` or `$PTC_SCALE` (default: 2 if the screen fits it, else 1; H4).
+
+## 7. Host link
+
+The Pi boots on the mini UART (bootloader), then moves the pins to the PL011 at the same 1152000 baud, so the same USB adapter keeps working. Everything the Pi prints after that travels as LOG frames; the host prints them and appends them to `pi.log`.
+
+Frame: `'P' 'T' | u8 type | u8 seq | u16 len | payload | u32 crc32` (little-endian; the CRC covers type..payload). Bad frames are dropped and counted, never retransmitted (C9).
+
+| type | direction | payload | notes |
+|---|---|---|---|
+| CMD | host → Pi | u8 flags (1 confirmed, 2 immediate), key bytes | answered by one RESULT with the same seq |
+| PING | host → Pi | — | every 1 s; answered by PONG |
+| STATE_REQ | host → Pi | — | Pi sends STATE |
+| UPLOAD | host → Pi | u32 total, u32 offset, bytes | replaces the Pi's show (F20); RESULT for the last chunk |
+| RESULT | Pi → host | u8 status, u32 version, message | sent after the STATE it caused (F19) |
+| STATE | Pi → host | u32 version, u32 total, u32 offset, bytes | the show in `wire.h` format, 1 KB chunks; every 5 s and after every change |
+| LIVE | Pi → host | u32 version, u32 current cue, u16 n, DMX[n] | ~10 Hz; the DMX tab shows these values when connected |
+| LOG | Pi → host | text | all `printk` output (C3) |
+| PONG | Pi → host | u32 uptime ms, u32 DMX Hz, u32 version | status bar |
+
+Running fades travel inside STATE as elapsed/remaining times, so the host's mirror animates them on its own clock.
+
+Host behavior:
+- **Startup:** finds the tty with `pi --list` (`$PTC_LIST_CMD` overrides) and pings it. No answer within 3 s: shown as offline, with the reason.
+- **Connected:** the mirror takes the Pi's show. Lines go to the Pi, and the line unlocks on RESULT (or after 1 s with "no reply").
+- **Offline:** lines run on the local engine. When the Pi then connects and there were offline changes, a prompt asks: **Enter** uses the Pi's show, **F8** uploads this computer's show.
+- **`host.elf --keys SCRIPT [--shots DIR]`** plays keys after start (`{Enter}`, `{F2}`, `{wait 500}`, `{shot name}`, `{quit}`, ...), for demos and tests without a keyboard.
+- **`host/ptcctl.host.elf [--boot] [--yes] ARGS...`** runs command lines against the Pi from the shell and prints results (`?dmx 1 16`, `?show`, `~1000` to wait).
 

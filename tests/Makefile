@@ -1,5 +1,5 @@
 REPO_ROOT := $(abspath ..)
-TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf
+TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf linktest.host.elf
 
 LDLIBS ?=
 
@@ -13,6 +13,7 @@ all: $(TARGETS)
 check: all
 	./serialization.host.elf
 	./ptcscript.host.elf scripts/*.ptc
+	./linktest.host.elf
 	mkdir -p shots && ./guishot.host.elf scripts/demo.shot shots
 
 shots: guishot.host.elf

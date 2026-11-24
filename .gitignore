@@ -3,3 +3,4 @@
 *.bin
 *.list
 tests/shots/
+pi.log

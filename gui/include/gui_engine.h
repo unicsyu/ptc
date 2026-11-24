@@ -44,6 +44,7 @@ typedef struct
     int32_t scroll[TAB_COUNT + 1]; /* first visible row; [TAB_COUNT] = patch types */
     int32_t page_rows;    /* rows visible in the current tab at the last render */
     gui_link_t link;
+    const char *modal; /* when set, a centered prompt box ('\n' separates lines) */
 } gui_t;
 
 void gui_init(gui_t *g);

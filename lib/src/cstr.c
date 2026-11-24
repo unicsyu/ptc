@@ -142,11 +142,18 @@ void sprintf(char *buf, const char *fmt, ...)
     va_end(args);
 }
 
+/* When set, printk output goes here instead of the mini UART (the host link
+ * wraps it in LOG frames once it owns the pins). */
+void (*printk_hook)(const char *text);
+
 void vnprintk(const char *fmt, unsigned int len, va_list ap)
 {
     char buffer[len];
     vsprintf(buffer, fmt, ap);
-    libc_uart_puts(buffer);
+    if (printk_hook)
+        printk_hook(buffer);
+    else
+        libc_uart_puts(buffer);
 }
 
 void printk(const char *fmt, ...)

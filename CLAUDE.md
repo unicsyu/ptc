@@ -28,6 +28,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 
 - `tests/ptcscript.c` runs `.ptc` scripts: lines of raw token keys (`> c1t5a50`), status asserts (`= warn`, `=~ text`), state asserts (`? dmx 101 128`, `? chan 1 at 128`, `? sel 5 4 3`), and clock steps (`~ 1500`). The full syntax is in the file's header comment. Add a test by adding a `.ptc` file to `tests/scripts/`.
 - `tests/serialization.c` is a field-by-field check of the wire format.
+- `tests/linktest.c` runs the host↔Pi protocol end to end in memory.
 - `tests/guishot.c` drives the UI headless from a script (`scripts/demo.shot`: keys, clock steps, link state) and writes PPM screenshots to `tests/shots/` (`make -C tests shots`; view with `convert x.ppm x.png`). Use it to check UI changes without a display.
 - New test binaries need a stub `render_put_pixel()`, because the GUI objects get linked in.
 
@@ -56,14 +57,24 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
   - It uses a static `cmd_t` and is not reentrant.
 - `cmdline.c`: the line-editing front end (EDIT/WAIT/CONFIRM/DONE, clamp rewrite, 1 s reply timeout). It emits lines for the platform to send or execute.
 - `keys.h`: platform-neutral key codes and the token bytes. Letters are case-sensitive, and the shifted ones are tokens (`T` Time, `D` Default, `R` Range, `S` Load).
-- `wire.c`: explicit little-endian serialization with bounds checks, used for save files and full-state sync.
+- `wire.c`: explicit little-endian serialization with bounds checks, used for save files and full-state sync. Running fades are carried as elapsed/remaining ms and rebuilt against the receiver's `e->now_ms` (deserialize keeps `now_ms`).
+- `link.c`: the host↔Pi protocol (framing, CRC, both endpoints), platform independent; spec in `CMD.md` §7. The Pi endpoint (`linkpi_*`) executes CMD frames with `cmd_eval` and holds each RESULT until the STATE it caused is queued. The host endpoint (`linkhost_*`) reassembles chunked STATE and hands frames to callbacks. `tests/linktest.c` joins both ends with in-memory pipes (corruption, chunking, upload, fade mirroring).
 - `sb.c`: a bounded string builder. The Pi's `printf` only knows `%d %u %x %c %s %p`, with no width or precision, so formatting goes through this.
 
 **GUI (`gui/`)**: platform-independent software renderer drawing a 1280×720 logical framebuffer (`gui_config.h`) through the platform-provided `render_put_pixel(x, y, rgb)`. `gui_render(gui_t*, engine, cmdline)` draws the tab strip, status bar, the active tab and the command area (layout in `CMD.md` §6). `gui_key()` takes the keys `cmdline_key()` returns as `CLA_KEY` (tabs, scrolling, F10) and returns 0 for keys the platform owns (F12). The platform fills `gui_t.link` (link state, Pi uptime, DMX rate). `gui_draw_string` understands ANSI SGR color codes (`GUI_SGR("91")`); font glyph 0x7F is the ◆ (`GUI_GLYPH_DIAMOND`).
 
-**Host (`host/xfb.c`)**: X11 window with an XShm framebuffer at an integer scale (`--scale N` / `$PTC_SCALE`, default 2 if it fits the screen) and a ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes and feeds them to `cmdline_key()`, then to `gui_key()`. There is no UART link yet, so commands run on the local engine (offline mode).
+**Host (`host/`)**: `xfb.c` is the X11 console: XShm framebuffer at an integer scale (`--scale N` / `$PTC_SCALE`), ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes → `cmdline_key()` → `gui_key()`. Connected, its engine is a mirror of the Pi and lines go over the link; offline, lines run locally and a reconnect after offline changes asks Enter (Pi's show) / F8 (upload). `--keys` plays a key script and `{shot name}` dumps the framebuffer: use it to test the real app without typing into a window (the window manager here may refuse focus to xdotool). `ptclink.c` is the Linux transport (tty via `pi --list`, raw 1152000 baud, F12 boot child with stdin=/dev/null, pings, Pi logs to stdout and `pi.log`). `ptcctl.c` is a CLI on the same transport for scripting the real Pi (`host/ptcctl.host.elf --boot --yes 'pc1 1a1' '?dmx 1 8'`). `lib/include/errno.h` shadows libc's on the shared include path, so host code that needs `errno` includes `/usr/include/errno.h` explicitly.
 
-**Pi (`pos/`)**: `notmain()` in `main.c`. DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s (4 µs per bit). `dmx_render_frame()` bit-packs a 513-slot frame (break, mark-after-break, 8N2 slots) into `dmx_frame_buffer` with a per-32-bit-word byte swap. `pcm_dma_start()` loops a DMA control block over that buffer forever. The main loop calls `engine_tick(e, timer_get_msec())` and re-renders into the same buffer while DMA keeps reading it (tearing is accepted). `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). The Pi build does not render the GUI yet (`render_put_pixel` is a stub). `pos/enginetest.c` programs a show entirely through command strings, as an on-hardware end-to-end test. `lib/` has fb, USB HID, EMMC/FAT and UART drivers available.
+**Pi (`pos/`)**: `notmain()` in `main.c` boots with DMX all zero and an empty show, starts the host link, then loops: `hostlink_poll()`, and every 5 ms `engine_tick(e, timer_get_msec())` + `dmx_render_frame()` into the buffer the DMA keeps reading (tearing accepted). DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s; `pcm_dma_start()` loops a DMA control block (channel 0) over `dmx_frame_buffer`. `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). `pos/src/hostlink.c` glues `link.c` to the PL011 and redirects `printk` (`printk_hook` in `cstr.c`) into LOG frames. The Pi build does not render the GUI yet (`render_put_pixel` is a stub). Test binaries: `enginetest.c` (show programmed through command strings), `findchan.c` (raw slot walker), `uarttest.c` + `tools/uarttest.py` (PL011 echo/burst check).
+
+**Pi UART (`lib/src/pl011.c`), measured on hardware:**
+- `pl011_switch()` waits for the mini UART, sets the UART clock to 48 MHz via the mailbox (`mailbox_process` lives in `emmc.c`), brings up the PL011 at the same baud and moves GPIO 14/15 to ALT0.
+- TX is one-shot DMA on channel 5, one 32-bit word per byte (the DMA engine has no byte width). Firmware DMA mask is 0x7f35, so channels 1 and 3 are taken.
+- RX is the UART interrupt (FIFO half full + receive timeout) into a ring. RX DMA was tried and dropped: the PL011 only raises its DMA request near a full FIFO, so message tails stuck there, and draining them by CPU raced the DMA (lost and reordered bytes).
+- `lib/src/irq.S` + `irq_c.c` are a minimal IRQ layer: vectors copied to 0x0, IRQ stack at 0x9000000, `irq_attach(n, fn)`.
+- `start.S` zeroes `.bss` (`__bss_start__`/`__bss_end__` from `memmap.ld`); before that, statics were whatever RAM held.
+
+Hardware test loop: `pi --reboot <bin> < /dev/null` power-cycles the Pi, loads, and exits; then talk to `/dev/ttyUSB0` at 1152000 (`tools/uarttest.py`, `ptcctl`).
 
 ## Hardware
 

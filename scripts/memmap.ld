@@ -30,8 +30,11 @@ SECTIONS
 
     /* 0 data */
     .bss : { 
+        __bss_start__ = .;
         *(.bss*) 
+        *(COMMON)
         . = ALIGN(8);
+        __bss_end__ = .;
     }
 
     /* discard debug info so the .lists are smaller */

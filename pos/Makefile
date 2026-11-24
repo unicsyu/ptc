@@ -5,7 +5,7 @@ TARGETS := main.bin
 # notmain(), links against the same COMMON_PIOBJS as main.bin, and both are
 # kept out of `all` so the default build and the top-level Makefile still
 # produce main.bin only.
-TEST_TARGETS := enginetest.bin findchan.bin
+TEST_TARGETS := enginetest.bin findchan.bin uarttest.bin
 
 LDLIBS ?=
 
@@ -28,10 +28,13 @@ enginetest: enginetest.bin
 
 findchan: findchan.bin
 
+uarttest: uarttest.bin
+
 clean:
 	rm -f $(TARGETS) $(TEST_TARGETS) $(COMMON_PIOBJS)
 	rm -f main.pi.o main.pi.elf main.list
 	rm -f enginetest.pi.o enginetest.pi.elf enginetest.list
 	rm -f findchan.pi.o findchan.pi.elf findchan.list
+	rm -f uarttest.pi.o uarttest.pi.elf uarttest.list
 
-.PHONY: all clean enginetest findchan
+.PHONY: all clean enginetest findchan uarttest

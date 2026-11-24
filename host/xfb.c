@@ -1,5 +1,12 @@
-// xfb.c - minimal X11 host: fixed-size framebuffer + non-blocking key polling
-// build: gcc xfb.c -o xfb -lX11 -lXext
+/*
+ * xfb.c - the PTC host console: X11 window (XShm framebuffer) running the GUI,
+ * the command line, and the link to the Pi (host/ptclink.c).
+ *
+ * Connected, the engine here is a mirror of the Pi: lines go to the Pi and the
+ * Pi's state comes back (F16, F19). Offline, lines run on this engine (F20);
+ * on reconnect after offline changes the user picks whose show to keep.
+ */
+#define _GNU_SOURCE
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/XKBlib.h>
@@ -12,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <libgen.h>
 
 #include "../gui/include/gui_config.h"
 #include "engine.h"
@@ -19,6 +28,8 @@
 #include "cmdline.h"
 #include "keys.h"
 #include "gui_engine.h"
+#include "wire.h"
+#include "ptclink.h"
 /* Window scale (H4): --scale N or $PTC_SCALE; by default the largest of 1..2
  * that fits the screen. */
 static int fb_scale = 2;
@@ -28,22 +39,124 @@ static int fb_scale = 2;
 // ---- your ported program's entry points ----
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame);
 static void app_key(XKeyEvent *ev);
-
-// Host-side dataflow: keys -> host side state machine update, based on current engine state -> enter sends the full command -> pos side update, local cmd cache clear
-// Client-side dataflow: engine state start (magic sequence) -> full serialized engine state -> (magic sequence)
+static void app_keycode(int key);
+static int script_step(uint32_t now);
+static const char *key_script; /* --keys */
+static const char *shot_dir = ".";
 
 uint32_t *gui_fb;
 int pitch_px;
 
-show_engine_t engine; // offline: the show; connected (later): mirror of the Pi
+show_engine_t engine; // offline: the show; connected: mirror of the Pi
 cmdline_t cmdline;
 gui_t gui;
 
-static uint32_t host_now_ms(void)
+static uint32_t host_now_ms(void) { return ptclink_now_ms(); }
+
+/* ---- link ---- */
+
+static ptclink_t pl;
+static char repo[1024];
+static int synced;       /* the mirror holds the Pi's show for this connection */
+static int local_dirty;  /* offline changes not on the Pi */
+static int line_seq = -1, imm_seq = -1;
+static uint8_t live_dmx[DMX_UNIVERSE];
+static uint32_t live_version, last_state_req_ms;
+static int have_live;
+static uint8_t *held_state; /* the Pi's show, waiting for the reconcile answer */
+static uint32_t held_len;
+
+static const char reconcile_text[] =
+    "Pi connected, and this computer has offline changes\n"
+    "Enter: use the Pi's show (offline changes are discarded)\n"
+    "F8:    upload this computer's show to the Pi (replaces the Pi's show)";
+
+static void apply_state(const uint8_t *buf, uint32_t len)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+    engine.now_ms = host_now_ms();
+    if (engine_deserialize(&engine, buf, len) < 0)
+        printf("[host] could not decode the Pi's state\n");
+    cmdline_refresh(&cmdline, &engine);
+}
+
+static void on_state(link_host_t *lh, uint32_t version, const uint8_t *buf, uint32_t len)
+{
+    (void)lh, (void)version;
+    if (!synced && local_dirty)
+    {
+        /* F20 (c): ask before replacing offline work */
+        free(held_state);
+        held_state = malloc(len);
+        memcpy(held_state, buf, len);
+        held_len = len;
+        gui.modal = reconcile_text;
+        return;
+    }
+    synced = 1;
+    apply_state(buf, len);
+}
+
+static void on_result(link_host_t *lh, uint8_t seq, cmd_status_t st, uint32_t version, const char *msg)
+{
+    (void)lh, (void)version;
+    if ((int)seq == line_seq)
+    {
+        line_seq = -1;
+        cmdline_reply(&cmdline, &engine, st, msg);
+    }
+    else if ((int)seq == imm_seq)
+    {
+        imm_seq = -1;
+        cmdline_immediate_reply(&cmdline, st, msg);
+    }
+    else if (st != CR_OK)
+        printf("[host] Pi: %s %s\n", cmd_status_name(st), msg);
+}
+
+static void on_live(link_host_t *lh, uint32_t version, uint32_t cue, const uint8_t *dmx, uint32_t n)
+{
+    (void)lh, (void)cue;
+    memcpy(live_dmx, dmx, n > DMX_UNIVERSE ? DMX_UNIVERSE : n);
+    live_version = version;
+    have_live = 1;
+}
+
+static int online(void) { return pl.state == PL_UP && synced; }
+
+static void link_update(uint32_t now)
+{
+    static ptclink_state_t prev = PL_CLOSED;
+    ptclink_poll(&pl, now);
+    if (pl.state != prev)
+    {
+        if (pl.state == PL_UP) /* (re)connected: fetch the Pi's show */
+        {
+            synced = 0;
+            have_live = 0;
+            linkhost_state_req(&pl.lh);
+            last_state_req_ms = now;
+        }
+        else if (prev == PL_UP)
+        {
+            synced = 0;
+            gui.modal = 0;
+        }
+        prev = pl.state;
+    }
+    /* the Pi moved on and its state did not reach us: ask again */
+    if (online() && have_live && live_version != engine.version && now - last_state_req_ms > 1000)
+    {
+        last_state_req_ms = now;
+        linkhost_state_req(&pl.lh);
+    }
+
+    gui.link.state = pl.state == PL_BOOTING ? LINK_BOOTING
+                     : online()             ? LINK_ONLINE
+                     : pl.state == PL_UP    ? LINK_SYNCING
+                                            : LINK_OFFLINE;
+    gui.link.detail = pl.detail;
+    gui.link.pi_uptime_ms = pl.state == PL_UP ? pl.uptime_ms : 0;
+    gui.link.dmx_hz = pl.state == PL_UP ? pl.dmx_hz : 0;
 }
 
 static int parse_scale(const char *s)
@@ -59,9 +172,19 @@ int main(int argc, char **argv)
     {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc)
             want_scale = parse_scale(argv[++i]);
+        else if (!strcmp(argv[i], "--keys") && i + 1 < argc)
+            key_script = argv[++i];
+        else if (!strcmp(argv[i], "--shots") && i + 1 < argc)
+            shot_dir = argv[++i];
         else
         {
-            fprintf(stderr, "usage: %s [--scale N]   (or PTC_SCALE=N)\n", argv[0]);
+            fprintf(stderr,
+                    "usage: %s [--scale N] [--keys SCRIPT] [--shots DIR]\n"
+                    "  --scale N      window scale (or PTC_SCALE=N)\n"
+                    "  --keys SCRIPT  play keys after start: plain characters are typed; {Enter} {Esc} {Bksp}\n"
+                    "                 {PgUp} {PgDn} {Up} {Down} {F1}..{F12} {wait MS} {shot NAME} {quit}\n"
+                    "  --shots DIR    where {shot NAME} writes NAME.ppm (default .)\n",
+                    argv[0]);
             return 2;
         }
     }
@@ -70,6 +193,20 @@ int main(int argc, char **argv)
     cmdline_init(&cmdline);
     gui_init(&gui);
     engine_tick(&engine, host_now_ms());
+
+    char exe[900];
+    ssize_t k = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    exe[k > 0 ? k : 0] = 0;
+    snprintf(repo, sizeof(repo), "%s", dirname(exe));
+    char probe[1100];
+    snprintf(probe, sizeof(probe), "%s/main.bin", repo);
+    if (access(probe, F_OK) != 0) /* running host/xfb.host.elf */
+        strncat(repo, "/..", sizeof(repo) - strlen(repo) - 1);
+    char log_path[1100];
+    snprintf(log_path, sizeof(log_path), "%s/pi.log", repo);
+    ptclink_init(&pl, (link_host_cb_t){on_result, on_state, on_live, 0, 0}, 0, log_path);
+    ptclink_connect(&pl);
+
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy)
     {
@@ -162,9 +299,15 @@ int main(int argc, char **argv)
             }
         }
 
-        engine_tick(&engine, host_now_ms());
-        cmdline_poll(&cmdline, host_now_ms());
+        uint32_t now = host_now_ms();
+        link_update(now);
+        engine_tick(&engine, now);
+        if (online() && have_live) /* show the Pi's real output */
+            memcpy(engine.dmx + 1, live_dmx, DMX_UNIVERSE);
+        cmdline_poll(&cmdline, now);
         app_render(fb, RAW_FB_W, RAW_FB_H, pitch_px, frame++);
+        if (!script_step(now))
+            running = 0;
 
         if (use_shm)
             XShmPutImage(dpy, win, gc, img, 0, 0, 0, 0, HOST_FB_W, HOST_FB_H, False);
@@ -241,12 +384,25 @@ static int translate_key(XKeyEvent *ev)
     return -1;
 }
 
-/* Offline mode (F20): execute on the local engine. */
-static void execute_local(const char *line, uint32_t flags, int immediate)
+/* Online: send to the Pi. Offline (F20): execute on the local engine. */
+static void execute(const char *line, uint32_t flags, int immediate)
 {
+    if (online())
+    {
+        uint8_t lf = (flags & CMD_CONFIRMED ? LINK_CMD_CONFIRMED : 0) | (immediate ? LINK_CMD_IMMEDIATE : 0);
+        int seq = linkhost_cmd(&pl.lh, line, lf);
+        if (immediate)
+            imm_seq = seq;
+        else
+            line_seq = seq; /* the reply unlocks the line; cmdline_poll times out after 1 s */
+        return;
+    }
     cmd_result_t r;
+    uint32_t before = engine.version;
     cmd_eval(&engine, line, CMD_EXEC | flags, &r);
-    printf("exec '%s' -> %s %s\n", line, cmd_status_name(r.status), r.msg);
+    if (engine.version != before)
+        local_dirty = 1;
+    printf("[host] offline: '%s' -> %s %s\n", line, cmd_status_name(r.status), r.msg);
     if (immediate)
         cmdline_immediate_reply(&cmdline, r.status, r.msg);
     else
@@ -254,26 +410,138 @@ static void execute_local(const char *line, uint32_t flags, int immediate)
     cmdline_refresh(&cmdline, &engine);
 }
 
+/* The reconcile prompt (F20 c) takes Enter and F8; everything else waits. */
+static void modal_key(int key)
+{
+    if (key == KEY_ENTER && held_state)
+    {
+        apply_state(held_state, held_len);
+        cmdline_immediate_reply(&cmdline, CR_OK, "using the Pi's show");
+    }
+    else if (key == KEY_F(8))
+    {
+        static uint8_t buf[1 << 20];
+        engine.now_ms = host_now_ms();
+        int len = engine_serialize(&engine, buf, sizeof(buf));
+        if (len < 0 || linkhost_upload(&pl.lh, buf, (uint32_t)len) < 0)
+        {
+            cmdline_immediate_reply(&cmdline, CR_ERROR, "upload failed");
+            return;
+        }
+        cmdline_immediate_reply(&cmdline, CR_OK, "uploading this computer's show to the Pi");
+    }
+    else
+        return;
+    free(held_state);
+    held_state = 0;
+    gui.modal = 0;
+    local_dirty = 0;
+    synced = 1;
+}
+
 static void app_key(XKeyEvent *ev)
 {
     int key = translate_key(ev);
-    if (key < 0)
+    if (key >= 0)
+        app_keycode(key);
+}
+
+/* ---- --keys: scripted input, for demos and tests without a keyboard ---- */
+
+static void write_shot(const char *name)
+{
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/%s.ppm", shot_dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f)
         return;
+    fprintf(f, "P6\n%d %d\n255\n", RAW_FB_W, RAW_FB_H);
+    for (int y = 0; y < RAW_FB_H; y++)
+        for (int x = 0; x < RAW_FB_W; x++)
+        {
+            uint32_t c = gui_fb[y * fb_scale * pitch_px + x * fb_scale];
+            unsigned char px[3] = {c >> 16, c >> 8, c};
+            fwrite(px, 1, 3, f);
+        }
+    fclose(f);
+    printf("[host] wrote %s\n", path);
+}
+
+/* Run the next script item. Returns 0 to quit. */
+static int script_step(uint32_t now)
+{
+    static uint32_t wait_until;
+    if (!key_script || !*key_script || (int32_t)(now - wait_until) < 0)
+        return 1;
+    if (*key_script != '{')
+    {
+        app_keycode((unsigned char)*key_script++);
+        wait_until = now + 30;
+        return 1;
+    }
+    const char *end = strchr(key_script, '}');
+    if (!end)
+    {
+        key_script = 0;
+        return 1;
+    }
+    char item[64];
+    snprintf(item, sizeof(item), "%.*s", (int)(end - key_script - 1), key_script + 1);
+    key_script = end + 1;
+    static const struct
+    {
+        const char *name;
+        int key;
+    } names[] = {{"Enter", KEY_ENTER}, {"Esc", KEY_ESC},   {"Bksp", KEY_BKSP}, {"PgUp", KEY_PGUP},
+                 {"PgDn", KEY_PGDN},   {"Up", KEY_UP},     {"Down", KEY_DOWN}, {"Left", KEY_LEFT},
+                 {"Right", KEY_RIGHT}};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (!strcmp(item, names[i].name))
+        {
+            app_keycode(names[i].key);
+            wait_until = now + 30;
+            return 1;
+        }
+    if (item[0] == 'F' && atoi(item + 1) >= 1 && atoi(item + 1) <= 12)
+        app_keycode(KEY_F(atoi(item + 1)));
+    else if (!strncmp(item, "wait ", 5))
+        wait_until = now + (uint32_t)atoi(item + 5);
+    else if (!strncmp(item, "shot ", 5))
+        write_shot(item + 5);
+    else if (!strcmp(item, "quit"))
+        return 0;
+    else
+        printf("[host] --keys: unknown item {%s}\n", item);
+    return 1;
+}
+
+static void app_keycode(int key)
+{
+    if (gui.modal)
+    {
+        modal_key(key);
+        return;
+    }
     char out[CMD_MAX_LINE];
     switch (cmdline_key(&cmdline, &engine, key, host_now_ms(), out))
     {
     case CLA_SUBMIT:
-        execute_local(out, 0, 0);
+        execute(out, 0, 0);
         break;
     case CLA_CONFIRM:
-        execute_local(out, CMD_CONFIRMED, 0);
+        execute(out, CMD_CONFIRMED, 0);
         break;
     case CLA_IMMEDIATE:
-        execute_local(out, 0, 1);
+        execute(out, 0, 1);
         break;
     case CLA_KEY:
         if (!gui_key(&gui, key) && key == KEY_F(12))
-            cmdline_immediate_reply(&cmdline, CR_WARN, "F12 boot: not wired up yet (UART step)");
+        {
+            if (ptclink_boot(&pl, repo) == 0)
+                cmdline_immediate_reply(&cmdline, CR_OK, "booting the Pi (output in the terminal)");
+            else
+                cmdline_immediate_reply(&cmdline, CR_ERROR, "boot already running");
+        }
         break;
     default:
         break;

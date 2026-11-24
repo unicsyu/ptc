@@ -1,3 +1,11 @@
+/*
+ * PTC console firmware: DMX out on GPIO 21, the show engine, and the host
+ * link on the PL011 (pos/src/hostlink.c).
+ *
+ * Boot (P5): DMX all zero, empty show; wait for commands from the host.
+ * Each loop: link RX/TX, engine tick, DMX re-render in place under the
+ * running DMA (tearing accepted, P3).
+ */
 #include "types.h"
 
 #include <stdint.h>
@@ -7,71 +15,43 @@
 #include "pcm.h"
 #include "dmx.h"
 #include "engine.h"
+#include "hostlink.h"
 
-static void dmx_build_frame(uint8_t *frame)
-{
-    int i;
-    uint32_t tm = GET32(SYS_CLO) >> 17;
+#define DMX_BIT_RATE 250000 /* 4 us per bit */
+#define TICK_PERIOD_MS 5
 
-    frame[0] = 0x00;
-    frame[1] = tm % 256;
-    frame[2] = 0;
-    frame[3] = (tm) % 256;
-    frame[4] = 0x00;
-    frame[5] = (tm) % 140;
-    frame[6] = 10;
-    frame[7] = 0;
-    frame[8] = 255;
-
-    frame[9] = 0x00;
-    frame[10] = 0x00;
-    frame[11] = 0x00;
-    frame[12] = 255 - tm % 256;
-    frame[13] = 0;
-    frame[14] = (tm) % 256;
-    frame[15] = 0x00;
-    frame[16] = (tm) % 140;
-    frame[17] = 10;
-    frame[18] = 0;
-    frame[19] = 255;
-    for (i = 20; i < DMX_SLOTS; i++)
-        frame[i] = 0;
-}
-
-show_engine_t *main_engine;
+static show_engine_t engine;
 
 void notmain(void)
 {
-    uint32_t frames = 0;
-    uint8_t dmx_frame[DMX_SLOTS];
-
     kalloc_init();
-
     dmx_gpio_init();
     pcm_clock_init();
     delay_us(1000);
-    printk("READY TO BUILD DMX FRAME\n");
-    dmx_build_frame(dmx_frame);
-    uint32_t dmx_bits = dmx_render_frame(dmx_frame);
 
-    uint32_t bytes = dmx_bits / 8;
-    uint32_t words = bytes / 4;
+    engine_init(&engine);
+    engine_tick(&engine, timer_get_msec());
+    uint32_t bits = dmx_render_frame(engine.dmx);
+    pcm_dma_start(dmx_frame_buffer, bits / 8);
 
-    pcm_dma_start(dmx_frame_buffer, bytes);
+    hostlink_init(&engine, DMX_BIT_RATE / bits);
+    printk("PTC ready: DMX frame %u bits\n", bits);
 
-    // engine init
-    main_engine = (show_engine_t *)malloc(sizeof(show_engine_t));
-    engine_init(main_engine);
-
+    uint32_t next_tick = 0;
     while (1)
     {
-        delay_us(10000);
-        // engine render loop
-        engine_tick(main_engine, timer_get_msec());
-        dmx_fb_write_offset = dmx_render_frame(main_engine->dmx);
+        uint32_t now = timer_get_msec();
+        hostlink_poll(now);
+        if ((int32_t)(now - next_tick) >= 0)
+        {
+            next_tick = now + TICK_PERIOD_MS;
+            engine_tick(&engine, now);
+            dmx_render_frame(engine.dmx);
+        }
     }
 }
 
 void render_put_pixel(int x, int y, uint32_t color)
 {
+    (void)x, (void)y, (void)color;
 }

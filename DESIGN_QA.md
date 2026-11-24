@@ -832,3 +832,20 @@ Add or remove any?
 **R9. Pos range default.** If a type has Pos but no `R`, default to 540 × 270 degrees, or require R?
 
 **A:** default to 540 × 270 degrees
+
+---
+
+# Implementation notes: step 4, host link (2026-11-24)
+
+FYI, no answers needed. Where the build differs from the plan above, and why. `CMD.md` §7 has the protocol as built.
+
+- **R3 / F1 (PL011 with DMA):** the switch works as planned (mailbox clock 48 MHz, ALT0, same 1152000 baud, same adapter).
+  - TX uses DMA, on **channel 5** instead of 1: the firmware's free-channel mask is 0x7f35, so 1 and 3 belong to the GPU.
+  - **RX uses the UART interrupt instead of DMA.** Measured: the PL011 raises its RX DMA request only near a full FIFO, so up to 14 trailing bytes of a message sat in the FIFO. Draining them by CPU raced the DMA and lost or reordered bytes. Interrupt RX (half-full + receive timeout) passed 8,991/8,991 bytes in order, with the main loop sleeping 5 ms per poll.
+  - This added a minimal IRQ layer (`lib/src/irq.S`), and `start.S` now zeroes `.bss`, which it never did.
+- **C7 (state on an interval):** every 5 s, plus right after each state-changing command. Chunks are 1 KB, sent through the TX DMA queue.
+- **C4 (time sync):** not needed as a message. Running fades are serialized as elapsed/remaining ms (wire format 2), so the host mirror animates them on its own clock. PING/PONG carry uptime and DMX rate.
+- **F20 (c):** the reconnect prompt is Enter = use the Pi's show, F8 = upload this computer's show (new UPLOAD message).
+- **F12:** the default boot command is `pi --reboot <repo>/main.bin`, so the Pi is power-cycled first.
+- **Pi DMX rate:** the status bar shows 34 Hz. The frame buffer is padded to `DMX_SLOTS + 400` bytes, so each frame is 7296 bits at 250 kbit/s. Trimming the padding would raise the rate toward 44 Hz, if that matters.
+

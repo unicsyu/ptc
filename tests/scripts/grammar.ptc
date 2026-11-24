@@ -1,0 +1,127 @@
+# Parser behavior: no engine state needed beyond an empty show.
+
+p
+= empty
+p c
+= incomplete
+=~ channel
+p c1
+= warn
+=~ no patched channels
+p c1t
+= incomplete
+p c1t5a
+= incomplete
+=~ level, Full or Out
+p c1t5a50
+= warn
+p c1+
+= incomplete
+p c1x
+= syntax
+p c0
+= syntax
+=~ must be 1-999
+p c1000
+= syntax
+p a50
+= error
+=~ no channels selected
+p T3
+= syntax
+p c1T3
+= syntax
+=~ Time needs an action
+p c1a50T
+= incomplete
+p c1a50T2.5a10
+= syntax
+=~ unexpected At
+
+# clamping rewrites in place
+p c1a150
+? fixed c1a100
+p c1i120 0 300
+? fixed c1i100 0 100
+p c1a50
+? fixed c1a50
+
+# tuples need a space separator
+p c1i100
+= incomplete
+=~ space, then green
+p c1i100 0
+= incomplete
+p c1i100 0 50
+= warn
+p c1i100 0 50 20
+= warn
+p c1i100 0 50 
+= warn
+
+# spaces elsewhere are ignored
+p c 1 t 5 a 50
+= warn
+
+# cue numbers
+p rq
+= incomplete
+p rq1.
+= incomplete
+p rq1.5.3
+= warn
+=~ nothing patched
+p rq1000
+= syntax
+p rq0
+= syntax
+p g
+= incomplete
+p mq1
+= incomplete
+p mq1 2
+= error
+=~ does not exist
+
+# patch
+p p
+= incomplete
+p p1
+= incomplete
+=~ Chan At Color Pos Focus Default
+p pc1t4 1
+= incomplete
+=~ At address
+p pc1t4 1a101
+= error
+=~ not defined
+p pc1t41a101
+= syntax
+=~ expected space
+p p33c8
+= syntax
+
+# delete / save / load
+p d
+= incomplete
+p dq1
+= error
+p s
+= incomplete
+p s3
+= error
+=~ not available
+
+# unknown
+p x
+= syntax
+=~ unknown command
+
+# display expansion
+? display c1t5a50 | Chan 1 Thru 5 At 50
+? display c1+3+7t9af | Chan 1 + 3 + 7 Thru 9 At Full
+? display g2T0 | Goto Cue 2 Time 0
+? display mq1 2 | Move Cue 1 2
+? display c2i100 0 50l90 45 | Chan 2 Color 100 0 50 Pos 90 45
+? display p1c12D8 255 | Patch 1 Chan 12 Default 8 255
+? display S3 | Load 3

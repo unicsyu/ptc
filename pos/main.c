@@ -61,15 +61,14 @@ void notmain(void)
 
     // engine init
     main_engine = (show_engine_t *)malloc(sizeof(show_engine_t));
-    memset(main_engine, 0, sizeof(show_engine_t));
-    init_show_engine(main_engine);
+    engine_init(main_engine);
 
     while (1)
     {
         delay_us(10000);
         // engine render loop
-        engine_tick(main_engine);
-        dmx_fb_write_offset = dmx_render_frame(main_engine->dmx_val);
+        engine_tick(main_engine, timer_get_msec());
+        dmx_fb_write_offset = dmx_render_frame(main_engine->dmx);
     }
 }
 

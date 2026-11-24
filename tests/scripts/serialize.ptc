@@ -1,0 +1,12 @@
+# Round trips of the wire format.
+
+? roundtrip
+> p1c8a1i2 3 4 8l5 6R360 180k7D8 255
+> p2c3a1
+> pc1t20 1a1
+> c1t20a50
+> rq1T2.5
+> c3+7i10 20 30
+> rq2.5.1
+> c4t9
+? roundtrip

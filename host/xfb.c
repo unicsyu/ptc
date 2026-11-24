@@ -3,6 +3,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/XKBlib.h>
+#include <X11/keysym.h>
 #include <X11/extensions/XShm.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
@@ -13,14 +14,18 @@
 #include <time.h>
 
 #include "../gui/include/gui_config.h"
-#include "../engine/include/engine.h"
+#include "engine.h"
+#include "cmd.h"
+#include "cmdline.h"
+#include "keys.h"
+#include "gui_engine.h"
 #define HOST_FB_SCALE 2
 #define HOST_FB_W (RAW_FB_W * HOST_FB_SCALE)
 #define HOST_FB_H (RAW_FB_H * HOST_FB_SCALE)
 
 // ---- your ported program's entry points ----
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame);
-static void app_key(unsigned long keysym, int down);
+static void app_key(XKeyEvent *ev);
 
 // Host-side dataflow: keys -> host side state machine update, based on current engine state -> enter sends the full command -> pos side update, local cmd cache clear
 // Client-side dataflow: engine state start (magic sequence) -> full serialized engine state -> (magic sequence)
@@ -28,11 +33,21 @@ static void app_key(unsigned long keysym, int down);
 uint32_t *gui_fb;
 int pitch_px;
 
-show_engine_t engine; // current engine state
+show_engine_t engine; // offline: the show; connected (later): mirror of the Pi
+cmdline_t cmdline;
+
+static uint32_t host_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+}
 
 int main(void)
 {
-    init_show_engine(&engine);
+    engine_init(&engine);
+    cmdline_init(&cmdline);
+    engine_tick(&engine, host_now_ms());
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy)
     {
@@ -110,12 +125,8 @@ int main(void)
             switch (e.type)
             {
             case KeyPress:
-            case KeyRelease:
-            {
-                KeySym ks = XkbKeycodeToKeysym(dpy, e.xkey.keycode, 0, 0);
-                app_key((unsigned long)ks, e.type == KeyPress);
+                app_key(&e.xkey);
                 break;
-            }
             case ClientMessage:
                 if ((Atom)e.xclient.data.l[0] == wm_delete)
                     running = 0;
@@ -123,6 +134,8 @@ int main(void)
             }
         }
 
+        engine_tick(&engine, host_now_ms());
+        cmdline_poll(&cmdline, host_now_ms());
         app_render(fb, RAW_FB_W, RAW_FB_H, pitch_px, frame++);
 
         if (use_shm)
@@ -151,22 +164,82 @@ void render_put_pixel(int x, int y, uint32_t color)
             gui_fb[dy * pitch_px + dx] = color;
 }
 
-// ---- demo stubs: replace with your ported code ----
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame)
 {
-    // printf("frame %lu, width=%d height=%d pitch=%d\n", frame, w, h, pitch_px);
-    // for (int y = 0; y < h; y++)
-    //     for (int x = 0; x < w; x++)
-    //         render_put_pixel(x, y, ((x + frame) & 0xff) << 16 | (y & 0xff) << 8 | 0x40);
-    // gui_draw_char('A', 10, 10, 0x00ff00);
-
-    // should do: render engine state if connected, or show message of disconnected
-    gui_render_engine_state(&engine);
+    (void)fb, (void)w, (void)h, (void)pitch_px, (void)frame;
+    gui_render_engine_state(&engine, &cmdline);
 }
 
-static void app_key(unsigned long keysym, int down)
+/* X11 key event -> keys.h code, or -1 to ignore. */
+static int translate_key(XKeyEvent *ev)
 {
-    printf("key %s: %lu\n", down ? "down" : "up", keysym);
-    if (down)
-        engine_cmdline_key(&engine, keysym, 0);
+    char txt[8];
+    KeySym ks;
+    int n = XLookupString(ev, txt, sizeof(txt), &ks, NULL);
+
+    switch (ks)
+    {
+    case XK_Return:
+    case XK_KP_Enter: return KEY_ENTER;
+    case XK_BackSpace: return KEY_BKSP;
+    case XK_Escape: return KEY_ESC;
+    case XK_Prior: return KEY_PGUP;
+    case XK_Next: return KEY_PGDN;
+    case XK_Up: return KEY_UP;
+    case XK_Down: return KEY_DOWN;
+    case XK_Left: return KEY_LEFT;
+    case XK_Right: return KEY_RIGHT;
+    }
+    if (ks >= XK_F1 && ks <= XK_F12)
+        return KEY_F(ks - XK_F1 + 1);
+    if (ev->state & ControlMask)
+    {
+        KeySym base = XkbKeycodeToKeysym(ev->display, ev->keycode, 0, 0);
+        if (base == XK_f)
+            return KEY_PAGE_FWD;
+        if (base == XK_b)
+            return KEY_PAGE_BACK;
+        return -1;
+    }
+    if (n == 1 && txt[0] >= 0x20 && txt[0] < 0x7f)
+        return txt[0];
+    return -1;
+}
+
+/* Offline mode (F20): execute on the local engine. */
+static void execute_local(const char *line, uint32_t flags, int immediate)
+{
+    cmd_result_t r;
+    cmd_eval(&engine, line, CMD_EXEC | flags, &r);
+    printf("exec '%s' -> %s %s\n", line, cmd_status_name(r.status), r.msg);
+    if (immediate)
+        cmdline_immediate_reply(&cmdline, r.status, r.msg);
+    else
+        cmdline_reply(&cmdline, &engine, r.status, r.msg);
+    cmdline_refresh(&cmdline, &engine);
+}
+
+static void app_key(XKeyEvent *ev)
+{
+    int key = translate_key(ev);
+    if (key < 0)
+        return;
+    char out[CMD_MAX_LINE];
+    switch (cmdline_key(&cmdline, &engine, key, host_now_ms(), out))
+    {
+    case CLA_SUBMIT:
+        execute_local(out, 0, 0);
+        break;
+    case CLA_CONFIRM:
+        execute_local(out, CMD_CONFIRMED, 0);
+        break;
+    case CLA_IMMEDIATE:
+        execute_local(out, 0, 1);
+        break;
+    case CLA_KEY:
+        /* tabs, scrolling and boot arrive with the UI and UART steps */
+        break;
+    default:
+        break;
+    }
 }

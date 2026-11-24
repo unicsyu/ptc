@@ -1,53 +1,98 @@
 #include "gui_engine.h"
+#include "gui_config.h"
+#include "sb.h"
 
-void gui_render_queue_table(cue_list_t *cue_list, uint32_t current_cue_number)
+#define WHITE 0xFFFFFF
+#define YELLOW 0xFFFF00
+#define RED 0xFF4040
+#define GREEN 0x40FF40
+#define GREY 0x909090
+
+static void render_cue_list(show_engine_t *e)
 {
-    int y_offset = 10; // Starting y position for the first cue
-    struct list_head *pos;
-    cue_node_t *node;
-
-    for (pos = cue_list->head.next; pos != &cue_list->head; pos = pos->next)
+    int y = 10;
+    for (struct list_head *pos = e->cues.next; pos != &e->cues && y < 520; pos = pos->next)
     {
-        node = container_of(pos, cue_node_t, list);
-        char cue_str[32];
-        snprintf(cue_str, sizeof(cue_str), "Cue %u: Duration %u", node->cue.cue_number, node->cue.duration);
-        if (node->cue.cue_number == current_cue_number)
-        {
-            // Highlight the current cue
-            gui_draw_string(cue_str, 10, y_offset, 0xFFFF00); // Yellow color
-        }
-        else
-        {
-            gui_draw_string(cue_str, 10, y_offset, 0xFFFFFF); // White color
-        }
-        y_offset += 20; // Move down for the next cue
+        cue_t *c = container_of(pos, cue_t, list);
+        char line[48];
+        sb_t sb;
+        sb_init(&sb, line, sizeof(line));
+        sb_puts(&sb, "Cue ");
+        sb_cue(&sb, c->number);
+        sb_puts(&sb, "  ");
+        sb_secs(&sb, c->time_ms);
+        sb_puts(&sb, "s");
+        gui_draw_string(line, 10, y, c->number == e->current_cue ? YELLOW : WHITE);
+        y += 20;
     }
 }
 
-void gui_render_cmdline(show_engine_t *engine)
+static uint32_t status_color(cmd_status_t s)
 {
-    gui_draw_string(engine->cmdline_display, 10, 580, 0xFFFFFF); // White color
-    gui_draw_string_align_right(engine->cmdline_tips, 1270, 580, 0xFF0000); // Red color for tips
+    switch (s)
+    {
+    case CR_OK: return GREEN;
+    case CR_WARN:
+    case CR_CONFIRM: return YELLOW;
+    case CR_INCOMPLETE: return GREY;
+    default: return RED;
+    }
 }
 
-void gui_render_engine_state(show_engine_t *engine)
+static void render_cmdline(cmdline_t *cl)
 {
-    gui_cls(0x000000); // Clear the screen with black
-
-    // Draw current cue number
-    char cue_str[32];
-    snprintf(cue_str, sizeof(cue_str), "Cue: %u", engine->current_cue_number);
-    gui_draw_string(cue_str, 600, 10, 0xFFFFFF); // White color
-
-    // Draw DMX values for the first 10 channels
-    for (int i = 0; i < 10; i++)
+    char display[CMD_MAX_LINE * 3];
+    cmd_display(cl->buf, display, sizeof(display));
+    if (cl->state == CL_DONE)
     {
-        char dmx_str[32];
-        snprintf(dmx_str, sizeof(dmx_str), "DMX[%d]: %u", i + 1, engine->dmx_val[i]);
-        gui_draw_string(dmx_str, 600, 30 + i * 20, 0xFFFFFF); // White color
+        sb_t sb;
+        sb_init(&sb, display + strlen(display), sizeof(display) - strlen(display));
+        sb_puts(&sb, " *"); /* the font has no diamond glyph yet */
+    }
+    gui_draw_string(display, 10, 680, WHITE);
+
+    const char *tip = cl->preview.msg;
+    uint32_t color = status_color(cl->preview.status);
+    if (cl->state == CL_WAIT)
+    {
+        tip = "waiting for Pi...";
+        color = GREY;
+    }
+    else if (cl->has_reply && (cl->state != CL_EDIT || cl->len == 0 || cl->reply_status >= CR_CONFIRM))
+    {
+        tip = cl->reply;
+        color = status_color(cl->reply_status);
+    }
+    gui_draw_string_align_right(tip, RAW_FB_W - 10, 700, color);
+}
+
+void gui_render_engine_state(show_engine_t *e, cmdline_t *cl)
+{
+    gui_cls(0x000000);
+
+    char line[48];
+    sb_t sb;
+    sb_init(&sb, line, sizeof(line));
+    sb_puts(&sb, "Cue: ");
+    if (e->current_cue)
+        sb_cue(&sb, e->current_cue);
+    else
+        sb_puts(&sb, "-");
+    if (engine_is_modified(e))
+        sb_puts(&sb, " (modified)");
+    gui_draw_string(line, 600, 10, WHITE);
+
+    for (int i = 0; i < 24; i++)
+    {
+        sb_init(&sb, line, sizeof(line));
+        sb_puts(&sb, "DMX ");
+        sb_putu(&sb, i + 1);
+        sb_puts(&sb, ": ");
+        sb_putu(&sb, e->dmx[i + 1]);
+        gui_draw_string(line, 600, 30 + i * 20, WHITE);
     }
 
-    // Draw the cue list
-    gui_render_queue_table(&engine->cue_list_head, engine->current_cue_number);
-    gui_render_cmdline(engine);
+    render_cue_list(e);
+    if (cl)
+        render_cmdline(cl);
 }

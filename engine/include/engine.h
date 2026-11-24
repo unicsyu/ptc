@@ -1,31 +1,137 @@
 #ifndef ENGINE_H
 #define ENGINE_H
+/*
+ * Show engine: the whole show state, compiled for both host and Pi.
+ * See CMD.md for the user-facing model and DESIGN_QA.md for the reasoning.
+ *
+ *  - Channels are logical numbers 1..MAX_CHAN, looked up through chan[].
+ *  - A fixture stores only {type, address} plus its live values; its DMX map
+ *    comes from types[type] (the type is the source of truth, E9).
+ *  - Cues are absolute snapshots of (chan, prop, value) triples, kept in a list
+ *    sorted by cue number. They reference channels, never DMX addresses.
+ *  - Fades live in per-device, per-property slots (no allocation in the tick).
+ *  - Values are stored 0..255 for every property.
+ */
+#include "libshim.h"
+#include "linkedlist.h"
 
-#include "cue.h"
-#include "device.h"
-#include "live.h"
+#define MAX_CHAN 999
+#define MAX_TYPE 32
+#define DMX_UNIVERSE 512
+#define MAX_DEFAULTS 16
+
+#define DEFAULT_CUE_TIME_MS 3000
+#define DEFAULT_PAN_RANGE 540
+#define DEFAULT_TILT_RANGE 270
+
+#define CUE_NONE 0u
+#define CUE_MAKE(x, y, z) ((uint32_t)(x) * 1000000u + (uint32_t)(y) * 1000u + (uint32_t)(z))
+
+typedef enum
+{
+    P_DIM = 0,
+    P_RED,
+    P_GREEN,
+    P_BLUE,
+    P_WHITE,
+    P_PAN,
+    P_TILT,
+    P_FOCUS,
+    PROP_COUNT
+} prop_t;
+
+typedef struct
+{
+    uint16_t offset; // 1-based within the fixture
+    uint8_t value;   // raw DMX
+} type_default_t;
+
+typedef struct
+{
+    uint8_t defined;
+    uint16_t chan_count;         // 0 = not set yet; required before patching
+    uint16_t offset[PROP_COUNT]; // 1-based within the fixture, 0 = unmapped
+    uint16_t pan_range;          // degrees
+    uint16_t tilt_range;         // degrees
+    uint8_t n_defaults;
+    type_default_t defaults[MAX_DEFAULTS];
+} fixture_type_t;
+
+typedef struct
+{
+    uint8_t start;
+    uint8_t target;
+    uint32_t start_ms;
+    uint32_t end_ms;
+} fade_t;
+
+typedef struct
+{
+    uint16_t type;
+    uint16_t address; // DMX start address, 1-based
+    uint8_t val[PROP_COUNT];
+    uint8_t manual; // bitmask of props set by hand since the last cue
+    uint8_t fading; // bitmask of props with an active fade
+    fade_t fade[PROP_COUNT];
+} device_t;
+
+typedef struct
+{
+    uint16_t chan;
+    uint8_t prop;
+    uint8_t value;
+} cue_val_t;
+
+typedef struct
+{
+    uint32_t number;
+    uint32_t time_ms;
+    uint32_t n_vals;
+    cue_val_t *vals; // sorted by (chan, prop)
+    struct list_head list;
+} cue_t;
 
 typedef struct show_engine
 {
-    uint32_t current_cue_number; // Current cue number
-    uint8_t dmx_val[513];        // DMX values for all channels (1-512)
-
-    cue_list_t cue_list_head;       // Head of the cue list
-    device_list_t device_list_head; // Head of the device list
-
-    // following are local execution state, not serialized
-    char cmdline_buffer[256];   // Buffer for command line input
-    char cmdline_display[1024]; // Echo back of cmdline input, computed to human-readable
-    char cmdline_tips[1024];    // Tips for early error detection, computed to human-readable, todo
-
-    uint32_t current_tick;
-    live_transition_list_t active_transitions_head; // Head of the active transitions list
+    fixture_type_t types[MAX_TYPE + 1]; // index 0 unused
+    device_t *chan[MAX_CHAN + 1];       // index 0 unused, NULL = unpatched
+    struct list_head cues;              // cue_t, sorted by number
+    uint32_t current_cue;               // CUE_NONE = none
+    uint16_t sel[MAX_CHAN];             // selection, in the order written
+    uint16_t sel_n;
+    uint32_t now_ms;  // time of the last tick
+    uint32_t version; // bumped on every executed command
+    uint8_t dmx[DMX_UNIVERSE + 1]; // [0] is the start code, always 0
 } show_engine_t;
 
-int init_show_engine(show_engine_t *engine);
-int serialize_show_engine(show_engine_t *engine, uint8_t *buffer, size_t buffer_size);
-int deserialize_show_engine(show_engine_t *engine, uint8_t *buffer, size_t buffer_size);
+/* lifecycle */
+void engine_init(show_engine_t *e);
+void engine_reset(show_engine_t *e); // free everything, back to engine_init state
+void engine_tick(show_engine_t *e, uint32_t now_ms);
 
-void engine_cmdline_key(show_engine_t *engine, int keycode, int is_shifted);
-void engine_tick(show_engine_t *engine);
+/* queries */
+const fixture_type_t *engine_dev_type(const show_engine_t *e, const device_t *d); // NULL if type undefined
+int engine_has_prop(const fixture_type_t *t, prop_t p);
+cue_t *engine_find_cue(show_engine_t *e, uint32_t number);
+cue_t *engine_next_cue(show_engine_t *e, uint32_t number); // first cue > number
+cue_t *engine_prev_cue(show_engine_t *e, uint32_t number); // last cue < number
+uint32_t engine_cue_count(show_engine_t *e);
+int engine_is_modified(const show_engine_t *e); // any manual value set
+int engine_is_selected(const show_engine_t *e, uint32_t chan);
+uint8_t engine_target(const device_t *d, prop_t p); // fade target if fading, else value
+
+/* mutators (validation is done by cmd.c; these assume valid input) */
+void engine_set_selection(show_engine_t *e, const uint16_t *chans, uint32_t n);
+void engine_set_prop(show_engine_t *e, uint32_t chan, prop_t p, uint8_t value, uint32_t time_ms, int manual);
+int engine_record(show_engine_t *e, uint32_t number, uint32_t time_ms);
+int engine_update(show_engine_t *e, uint32_t number); // re-snapshot, keep time
+void engine_goto(show_engine_t *e, cue_t *cue, uint32_t time_ms);
+void engine_move_cue(show_engine_t *e, uint32_t from, uint32_t to); // `to` is overwritten
+void engine_delete_cue(show_engine_t *e, uint32_t number);
+int engine_patch(show_engine_t *e, uint32_t chan, uint32_t type, uint32_t address);
+void engine_unpatch(show_engine_t *e, uint32_t chan);
+
+/* cue number formatting: "1", "1.5", "1.5.3" */
+void cue_format(uint32_t number, char *out); // out >= 12 bytes
+
 #endif

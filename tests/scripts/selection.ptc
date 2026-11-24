@@ -1,0 +1,25 @@
+# Selection semantics (F16, R4).
+
+> p1c1a1
+> pc1t10 1a1
+> c5t3+9
+= ok
+? sel 5 4 3 9
+> c3+3+3
+? sel 3
+> a40
+? chan 3 at 102
+> rq1
+? sel 3
+> g1
+? sel 3
+> !
+= ok
+? sel
+> a40
+= error
+=~ no channels selected
+> c1t2
+> dc1
+>! dc1
+? sel 2

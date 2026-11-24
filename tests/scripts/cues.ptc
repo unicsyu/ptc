@@ -1,0 +1,115 @@
+# Record, goto, update, move, delete, next/prev.
+
+> p1c4a1i2 3 4
+> pc1t3 1a1
+> c1t3a50
+> rq1
+= ok
+? cue 1 exists
+? cuetime 1 3000
+? current 1
+? manual 1 at 0
+
+> c1t3a100
+> rq2T1.5
+= ok
+? cuetime 2 1500
+? current 2
+
+> c1t3ao
+> rq3T0
+? cues 3
+
+# overwrite needs a confirm
+> rq2
+= confirm
+=~ Cue 2 exists
+? cuetime 2 1500
+> c1t3a100
+>! rq2T2
+= ok
+? cuetime 2 2000
+
+# goto fades over the cue time
+> g1
+= ok
+~ 1500
+? chan 1 at 192
+~ 1500
+? chan 1 at 128
+? current 1
+
+# goto with a time override
+> g3T0
+? chan 1 at 0
+
+# manual change marks modified
+> c2a100
+? manual 2 at 1
+> g1T0
+? manual 2 at 0
+
+# next / prev use the target cue's time
+> >
+= ok
+? current 2
+~ 1000
+? chan 1 at 191
+~ 1000
+? chan 1 at 255
+> >
+? current 3
+> >
+= ok
+=~ no next cue
+? current 3
+> <
+? current 2
+> <
+> <
+=~ no previous cue
+? current 1
+
+# update: time only, then a re-snapshot that keeps the time
+> uq1T4
+= ok
+? cuetime 1 4000
+> c1a20
+> uq1
+= ok
+? cuetime 1 4000
+> g3T0
+> g1T0
+? chan 1 at 51
+> uq9
+= error
+
+# point cues sort between whole cues
+> rq1.5
+? cues 4
+> g1.5T0
+> >
+? current 2
+
+# move
+> mq1.5 5
+= ok
+? cue 1.5 missing
+? cue 5 exists
+> mq5 3
+= confirm
+>! mq5 3
+= ok
+? cues 3
+> mq9 4
+= error
+
+# delete the current cue resets to none
+> g3T0
+> dq3
+= confirm
+>! dq3
+? current 0
+? cues 2
+> >
+? current 1

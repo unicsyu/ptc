@@ -1,196 +1,388 @@
 #include "engine.h"
-#include "cue.h"
-#include "device.h"
-#include "pictl.h"
+#include "mem.h"
 
-int init_show_engine(show_engine_t *engine)
+void engine_init(show_engine_t *e)
 {
-    engine->current_cue_number = 0;
-    memset(engine->dmx_val, 0, sizeof(engine->dmx_val));
-    INIT_LIST_HEAD(&engine->cue_list_head.head);
-    INIT_LIST_HEAD(&engine->device_list_head.head);
-    INIT_LIST_HEAD(&engine->active_transitions_head.head);
+    memset(e, 0, sizeof(*e));
+    INIT_LIST_HEAD(&e->cues);
+}
+
+static void cue_free(cue_t *c)
+{
+    if (c->vals)
+        kfree(c->vals);
+    kfree(c);
+}
+
+void engine_reset(show_engine_t *e)
+{
+    for (uint32_t i = 1; i <= MAX_CHAN; i++)
+        if (e->chan[i])
+            kfree(e->chan[i]);
+    struct list_head *pos = e->cues.next;
+    while (pos != &e->cues)
+    {
+        cue_t *c = container_of(pos, cue_t, list);
+        pos = pos->next;
+        cue_free(c);
+    }
+    engine_init(e);
+}
+
+const fixture_type_t *engine_dev_type(const show_engine_t *e, const device_t *d)
+{
+    if (!d || d->type == 0 || d->type > MAX_TYPE || !e->types[d->type].defined)
+        return 0;
+    return &e->types[d->type];
+}
+
+int engine_has_prop(const fixture_type_t *t, prop_t p)
+{
+    return t && t->offset[p] != 0;
+}
+
+uint8_t engine_target(const device_t *d, prop_t p)
+{
+    return (d->fading & (1u << p)) ? d->fade[p].target : d->val[p];
+}
+
+static void write_slot(show_engine_t *e, uint32_t slot, uint8_t v)
+{
+    if (slot >= 1 && slot <= DMX_UNIVERSE)
+        e->dmx[slot] = v;
+}
+
+void engine_tick(show_engine_t *e, uint32_t now_ms)
+{
+    e->now_ms = now_ms;
+    memset(e->dmx, 0, sizeof(e->dmx));
+
+    for (uint32_t c = 1; c <= MAX_CHAN; c++)
+    {
+        device_t *d = e->chan[c];
+        if (!d)
+            continue;
+
+        for (uint32_t p = 0; d->fading && p < PROP_COUNT; p++)
+        {
+            if (!(d->fading & (1u << p)))
+                continue;
+            fade_t *f = &d->fade[p];
+            if ((int32_t)(now_ms - f->end_ms) >= 0)
+            {
+                d->val[p] = f->target;
+                d->fading &= ~(1u << p);
+            }
+            else
+            {
+                uint32_t total = f->end_ms - f->start_ms;
+                uint32_t done = now_ms - f->start_ms;
+                int32_t delta = (int32_t)f->target - (int32_t)f->start;
+                if (delta >= 0)
+                    d->val[p] = f->start + (uint8_t)((uint32_t)delta * done / total);
+                else
+                    d->val[p] = f->start - (uint8_t)((uint32_t)(-delta) * done / total);
+            }
+        }
+
+        const fixture_type_t *t = engine_dev_type(e, d);
+        if (!t)
+            continue; // deleted type: ignored in output (E16)
+        for (uint32_t i = 0; i < t->n_defaults; i++)
+            write_slot(e, d->address + t->defaults[i].offset - 1, t->defaults[i].value);
+        for (uint32_t p = 0; p < PROP_COUNT; p++)
+            if (t->offset[p])
+                write_slot(e, d->address + t->offset[p] - 1, d->val[p]);
+    }
+    e->dmx[0] = 0;
+}
+
+/* ---------------- queries ---------------- */
+
+cue_t *engine_find_cue(show_engine_t *e, uint32_t number)
+{
+    for (struct list_head *pos = e->cues.next; pos != &e->cues; pos = pos->next)
+    {
+        cue_t *c = container_of(pos, cue_t, list);
+        if (c->number == number)
+            return c;
+        if (c->number > number)
+            break;
+    }
     return 0;
 }
 
-int serialize_show_engine(show_engine_t *engine, uint8_t *buffer, size_t buffer_size)
+cue_t *engine_next_cue(show_engine_t *e, uint32_t number)
 {
-    uint32_t offset_bytes = 0;
-    memcpy(buffer + offset_bytes, &engine->current_cue_number, sizeof(engine->current_cue_number));
-    offset_bytes += sizeof(engine->current_cue_number);
-    memcpy(buffer + offset_bytes, engine->dmx_val, sizeof(engine->dmx_val));
-    offset_bytes += sizeof(engine->dmx_val);
-
-    offset_bytes += serialize_cue_list(&engine->cue_list_head, buffer + offset_bytes, buffer_size - offset_bytes);
-    offset_bytes += serialize_device_list(&engine->device_list_head, buffer + offset_bytes, buffer_size - offset_bytes);
-    printf("Serialized show engine: %u bytes\n", offset_bytes);
-    return offset_bytes;
-}
-
-int deserialize_show_engine(show_engine_t *engine, uint8_t *buffer, size_t buffer_size)
-{
-    uint32_t offset_bytes = 0;
-    memcpy(&engine->current_cue_number, buffer + offset_bytes, sizeof(engine->current_cue_number));
-    offset_bytes += sizeof(engine->current_cue_number);
-    memcpy(engine->dmx_val, buffer + offset_bytes, sizeof(engine->dmx_val));
-    offset_bytes += sizeof(engine->dmx_val);
-
-    INIT_LIST_HEAD(&engine->cue_list_head.head);
-    INIT_LIST_HEAD(&engine->device_list_head.head);
-
-    offset_bytes += deserialize_cue_list(&engine->cue_list_head, buffer + offset_bytes, buffer_size - offset_bytes);
-    offset_bytes += deserialize_device_list(&engine->device_list_head, buffer + offset_bytes, buffer_size - offset_bytes);
-    printf("Deserialized show engine: %u bytes\n", offset_bytes);
-    return offset_bytes;
-}
-
-void engine_update_cmdline_display(show_engine_t *engine)
-{
-    // run the parsing logic for viz
-    char *input = engine->cmdline_buffer;
-    char *display = engine->cmdline_display;
-    char *tips = engine->cmdline_tips;
-    engine->cmdline_tips[0] = '?';
-    engine->cmdline_tips[1] = '\0';
-    while (*input)
+    for (struct list_head *pos = e->cues.next; pos != &e->cues; pos = pos->next)
     {
-        switch (*input)
-        {
-        case 'q':
-            sprintf(display, "Cue ");
-            display += strlen(display);
-            break;
-        case 'g':
-            sprintf(display, "Go To Cue ");
-            display += strlen(display);
-            break;
-        case 'u':
-            sprintf(display, "Update ");
-            display += strlen(display);
-            break;
-        case 'r':
-            sprintf(display, "Record ");
-            display += strlen(display);
-            break;
-        case '1':
-        case '2':
-        case '3':
-        case '4':
-        case '5':
-        case '6':
-        case '7':
-        case '8':
-        case '0':
-        case '9':
-            sprintf(display, "%c", *input);
-            display += strlen(display);
-            break;
-        }
-        input++;
+        cue_t *c = container_of(pos, cue_t, list);
+        if (c->number > number)
+            return c;
     }
+    return 0;
 }
 
-void engine_cmdline_key(show_engine_t *engine, int keycode, int is_shifted)
+cue_t *engine_prev_cue(show_engine_t *e, uint32_t number)
 {
-    printf("engine_cmdline_key: keycode=%d, is_shifted=%d\n", keycode, is_shifted);
-    if (keycode == 13)
+    cue_t *best = 0;
+    for (struct list_head *pos = e->cues.next; pos != &e->cues; pos = pos->next)
     {
-        // Enter = submit command
-        printf("Command submitted: %s\n", engine->cmdline_buffer);
-        printf("Parsed command submitted: %s\n", engine->cmdline_display);
-        engine->cmdline_buffer[0] = '\0';
-        engine->cmdline_display[0] = '\0';
-        engine->cmdline_tips[0] = '\0';
+        cue_t *c = container_of(pos, cue_t, list);
+        if (c->number >= number)
+            break;
+        best = c;
+    }
+    return best;
+}
+
+uint32_t engine_cue_count(show_engine_t *e)
+{
+    uint32_t n = 0;
+    for (struct list_head *pos = e->cues.next; pos != &e->cues; pos = pos->next)
+        n++;
+    return n;
+}
+
+int engine_is_modified(const show_engine_t *e)
+{
+    for (uint32_t c = 1; c <= MAX_CHAN; c++)
+        if (e->chan[c] && e->chan[c]->manual)
+            return 1;
+    return 0;
+}
+
+int engine_is_selected(const show_engine_t *e, uint32_t chan)
+{
+    for (uint32_t i = 0; i < e->sel_n; i++)
+        if (e->sel[i] == chan)
+            return 1;
+    return 0;
+}
+
+/* ---------------- mutators ---------------- */
+
+void engine_set_selection(show_engine_t *e, const uint16_t *chans, uint32_t n)
+{
+    if (n > MAX_CHAN)
+        n = MAX_CHAN;
+    for (uint32_t i = 0; i < n; i++)
+        e->sel[i] = chans[i];
+    e->sel_n = n;
+}
+
+void engine_set_prop(show_engine_t *e, uint32_t chan, prop_t p, uint8_t value, uint32_t time_ms, int manual)
+{
+    device_t *d = e->chan[chan];
+    if (!d)
+        return;
+    if (time_ms == 0)
+    {
+        d->val[p] = value;
+        d->fading &= ~(1u << p);
     }
     else
     {
-        char c = (char)keycode;
-        uint32_t idx = strlen(engine->cmdline_buffer);
-        engine->cmdline_buffer[idx] = c;
-        engine->cmdline_buffer[idx + 1] = '\0';
+        d->fade[p].start = d->val[p];
+        d->fade[p].target = value;
+        d->fade[p].start_ms = e->now_ms;
+        d->fade[p].end_ms = e->now_ms + time_ms;
+        d->fading |= (1u << p);
     }
-    engine_update_cmdline_display(engine);
+    if (manual)
+        d->manual |= (1u << p);
+    else
+        d->manual &= ~(1u << p);
 }
 
-device_t *find_device_by_index(device_list_t *device_list, uint32_t index)
+static void insert_sorted(show_engine_t *e, cue_t *c)
 {
     struct list_head *pos;
-    device_node_t *node;
-    uint32_t current_index = 0;
-
-    for (pos = device_list->head.next; pos != &device_list->head; pos = pos->next)
-    {
-        node = container_of(pos, device_node_t, list);
-        if (current_index == index)
-            return &node->device;
-        current_index++;
-    }
-    return NULL; // Device not found
+    for (pos = e->cues.next; pos != &e->cues; pos = pos->next)
+        if (container_of(pos, cue_t, list)->number > c->number)
+            break;
+    /* insert before pos */
+    list_add_tail(&c->list, pos);
 }
 
-void engine_tick(show_engine_t *engine)
+/* Fill c->vals with a snapshot of every patched channel x every mapped prop. */
+static int snapshot(show_engine_t *e, cue_t *c)
 {
-    // A tick taken by the engine.
-    uint32_t tick = timer_get_msec();
-    if (tick == engine->current_tick)
-        return;
-    printk("processing engine tick: %u -> %u\n", engine->current_tick, tick);
-    engine->current_tick = tick;
-    // Engine state update: loop active_transitions_head, and update accordingly
-    for (struct list_head *pos = engine->active_transitions_head.head.next; pos != &engine->active_transitions_head.head;)
+    uint32_t n = 0;
+    for (uint32_t ch = 1; ch <= MAX_CHAN; ch++)
     {
-        live_transition_node_t *node = container_of(pos, live_transition_node_t, list);
-        pos = pos->next; // Move to next before potentially removing the current node
+        const fixture_type_t *t = engine_dev_type(e, e->chan[ch]);
+        for (uint32_t p = 0; t && p < PROP_COUNT; p++)
+            if (t->offset[p])
+                n++;
+    }
+    cue_val_t *vals = 0;
+    if (n)
+    {
+        vals = (cue_val_t *)kalloc(n * sizeof(cue_val_t));
+        if (!vals)
+            return -1;
+    }
+    uint32_t i = 0;
+    for (uint32_t ch = 1; ch <= MAX_CHAN; ch++)
+    {
+        device_t *d = e->chan[ch];
+        const fixture_type_t *t = engine_dev_type(e, d);
+        for (uint32_t p = 0; t && p < PROP_COUNT; p++)
+        {
+            if (!t->offset[p])
+                continue;
+            vals[i].chan = ch;
+            vals[i].prop = p;
+            vals[i].value = engine_target(d, (prop_t)p);
+            i++;
+        }
+    }
+    if (c->vals)
+        kfree(c->vals);
+    c->vals = vals;
+    c->n_vals = n;
+    return 0;
+}
 
-        if (engine->current_tick >= node->live_transition.end_tick)
-        {
-            // Transition has ended, apply final state and remove from active transitions
-            transition_t *transition = node->live_transition.transition;
-            device_t *device = find_device_by_index(&engine->device_list_head, transition->device_id);
-            if (!device)
-            {
-                printk("Warning: skipping transition for non-existent device_id %u\n", transition->device_id);
-                continue;
-            }
-            uint32_t dmx_chann = device->dmx_chan[transition->dmx_property];
-            uint32_t dmx_value = transition->dmx_value;
-            device->dmx_val[transition->dmx_property] = dmx_value;
-            // Apply final state logic here (not implemented)
-            list_del(&node->list);
-            kfree(node);
-        }
-        else
-        {
-            // Transition is still active, apply intermediate state
-            transition_t *transition = node->live_transition.transition;
-            uint32_t total_duration = node->live_transition.end_tick - node->live_transition.start_tick;
-            uint32_t elapsed_time = engine->current_tick - node->live_transition.start_tick;
-            // progress normalized to 8 bits
-            uint32_t progress = (elapsed_time * 255) / total_duration;
-            device_t *device = find_device_by_index(&engine->device_list_head, transition->device_id);
-            if (!device)
-            {
-                printk("Warning: skipping transition for non-existent device_id %u\n", transition->device_id);
-                continue;
-            }
-            uint32_t dmx_chann = device->dmx_chan[transition->dmx_property];
-            uint32_t dmx_value = node->live_transition.start_dmx_value * (255 - progress) / 255 + transition->dmx_value * progress / 255;
-            device->dmx_val[transition->dmx_property] = dmx_value;
-        }
-    }
-    // done with transition application, now update the engine's dmx_val array - loop over devices
-    for (struct list_head *pos = engine->device_list_head.head.next; pos != &engine->device_list_head.head; pos = pos->next)
+static void clear_manual(show_engine_t *e)
+{
+    for (uint32_t ch = 1; ch <= MAX_CHAN; ch++)
+        if (e->chan[ch])
+            e->chan[ch]->manual = 0;
+}
+
+int engine_record(show_engine_t *e, uint32_t number, uint32_t time_ms)
+{
+    cue_t *c = engine_find_cue(e, number);
+    if (!c)
     {
-        device_node_t *node = container_of(pos, device_node_t, list);
-        device_t *device = &node->device;
-        for (uint32_t prop = 0; prop < PROPERTY_COUNT; prop++)
-        {
-            uint32_t dmx_chann = device->dmx_chan[prop];
-            if (dmx_chann > 0 && dmx_chann <= 512)
-            {
-                engine->dmx_val[dmx_chann + device->dmx_offset] = device->dmx_val[prop];
-            }
-        }
+        c = (cue_t *)kalloc(sizeof(cue_t));
+        if (!c)
+            return -1;
+        memset(c, 0, sizeof(*c));
+        c->number = number;
+        insert_sorted(e, c);
     }
-    // engine internal state update ok. maybe also GUI-related states? for later!
+    c->time_ms = time_ms;
+    if (snapshot(e, c) < 0)
+        return -1;
+    clear_manual(e);
+    e->current_cue = number;
+    return 0;
+}
+
+int engine_update(show_engine_t *e, uint32_t number)
+{
+    cue_t *c = engine_find_cue(e, number);
+    if (!c)
+        return -1;
+    return engine_record(e, number, c->time_ms);
+}
+
+void engine_goto(show_engine_t *e, cue_t *cue, uint32_t time_ms)
+{
+    for (uint32_t i = 0; i < cue->n_vals; i++)
+    {
+        cue_val_t *v = &cue->vals[i];
+        if (v->chan == 0 || v->chan > MAX_CHAN || v->prop >= PROP_COUNT)
+            continue;
+        device_t *d = e->chan[v->chan];
+        const fixture_type_t *t = engine_dev_type(e, d);
+        if (!engine_has_prop(t, (prop_t)v->prop))
+            continue;
+        engine_set_prop(e, v->chan, (prop_t)v->prop, v->value, time_ms, 0);
+    }
+    e->current_cue = cue->number;
+}
+
+void engine_delete_cue(show_engine_t *e, uint32_t number)
+{
+    cue_t *c = engine_find_cue(e, number);
+    if (!c)
+        return;
+    list_del(&c->list);
+    cue_free(c);
+    if (e->current_cue == number)
+        e->current_cue = CUE_NONE;
+}
+
+void engine_move_cue(show_engine_t *e, uint32_t from, uint32_t to)
+{
+    cue_t *c = engine_find_cue(e, from);
+    if (!c || from == to)
+        return;
+    cue_t *dst = engine_find_cue(e, to);
+    if (dst)
+    {
+        list_del(&dst->list);
+        cue_free(dst);
+    }
+    list_del(&c->list);
+    c->number = to;
+    insert_sorted(e, c);
+    if (e->current_cue == from)
+        e->current_cue = to;
+}
+
+int engine_patch(show_engine_t *e, uint32_t chan, uint32_t type, uint32_t address)
+{
+    device_t *d = e->chan[chan];
+    if (!d)
+    {
+        d = (device_t *)kalloc(sizeof(device_t));
+        if (!d)
+            return -1;
+        memset(d, 0, sizeof(*d));
+        e->chan[chan] = d;
+    }
+    d->type = type;
+    d->address = address;
+    return 0;
+}
+
+void engine_unpatch(show_engine_t *e, uint32_t chan)
+{
+    if (!e->chan[chan])
+        return;
+    kfree(e->chan[chan]);
+    e->chan[chan] = 0;
+    uint32_t j = 0;
+    for (uint32_t i = 0; i < e->sel_n; i++)
+        if (e->sel[i] != chan)
+            e->sel[j++] = e->sel[i];
+    e->sel_n = j;
+}
+
+/* ---------------- formatting ---------------- */
+
+static char *put_u(char *o, uint32_t v)
+{
+    char tmp[11];
+    int n = 0;
+    do
+    {
+        tmp[n++] = '0' + v % 10;
+        v /= 10;
+    } while (v);
+    while (n)
+        *o++ = tmp[--n];
+    return o;
+}
+
+void cue_format(uint32_t number, char *out)
+{
+    uint32_t x = number / 1000000u, y = (number / 1000u) % 1000u, z = number % 1000u;
+    char *o = put_u(out, x);
+    if (y || z)
+    {
+        *o++ = '.';
+        o = put_u(o, y);
+    }
+    if (z)
+    {
+        *o++ = '.';
+        o = put_u(o, z);
+    }
+    *o = 0;
 }

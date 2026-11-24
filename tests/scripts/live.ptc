@@ -1,0 +1,91 @@
+# Live channel actions and fades.
+
+> p1c8a1i2 3 4 8l5 6R360 180k7
+= ok
+> p2c4a1i2 3 4
+= ok
+> pc1t2 1a1
+= ok
+> pc3 2a17
+= ok
+
+> c1a50
+= ok
+? chan 1 at 128
+? dmx 1 128
+? manual 1 at 1
+? sel 1
+
+> c1af
+? chan 1 at 255
+> c1ao
+? chan 1 at 0
+
+# action on the selection
+> c1t2
+= ok
+? sel 1 2
+> a30
+= ok
+? chan 1 at 77
+? chan 2 at 77
+
+# color on RGBW: three values zero the white
+> c1k100
+> c1i100 50 0
+? chan 1 red 255
+? chan 1 green 128
+? chan 1 blue 0
+? chan 1 white 0
+> c1i0 0 0 40
+? chan 1 white 102
+
+# four values on an RGB fixture: white dropped with a warning
+> c3i0 0 0 40
+= warn
+=~ without white
+
+# missing property
+> c1+3k20
+= warn
+=~ without Focus
+
+# pos in degrees, range from the type
+> c1l180 90
+? chan 1 pan 127
+? chan 1 tilt 127
+> c1l400 90
+= warn
+=~ clamped
+? chan 1 pan 255
+
+# unpatched channels are skipped with a warning
+> c1t9a10
+= warn
+=~ 6 unpatched
+
+# timed fade
+> c2a0
+> c2a100T2
+= ok
+? chan 2 at 0
+~ 1000
+? chan 2 at 127
+~ 1000
+? chan 2 at 255
+~ 1000
+? chan 2 at 255
+
+# a manual action cancels a running fade on that property
+> c2a0T4
+~ 1000
+> c2a50
+~ 3000
+? chan 2 at 128
+
+# Time applies to every action on the line
+> c1a0i0 0 0
+> c1a100i100 0 0T1
+~ 500
+? chan 1 at 127
+? chan 1 red 127

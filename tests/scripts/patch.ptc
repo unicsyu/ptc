@@ -1,0 +1,88 @@
+# Types and patching.
+
+> p1c8a1i2 3 4l5 6k7D8 255
+= ok
+> pc1t4 1a101
+= ok
+? chan 1 at 0
+? dmx 101 0
+? dmx 108 255
+? dmx 116 255
+? dmx 132 255
+? dmx 133 0
+
+# type without a channel count cannot be patched
+> p2a1
+= warn
+=~ set Chan
+> pc10 2a1
+= error
+=~ no channel count
+
+# offsets must fit the channel count
+> p3c4a5
+= error
+=~ exceeds channel count
+
+# address overflow
+> pc20 1a510
+= error
+=~ past DMX 512
+
+# re-patch asks first
+> pc1 1a201
+= confirm
+=~ Re-patch 1
+>! pc1 1a201
+= ok
+? dmx 201 0
+? dmx 208 255
+? dmx 101 0
+
+# overlap warns
+> pc5 1a204
+= warn
+=~ overlap
+
+# reversed range follows the written order
+> pc13t11 1a301
+= ok
+> c13a100
+= ok
+? dmx 301 255
+> c11a100
+= ok
+? dmx 317 255
+
+# editing a type applies live (E9)
+> p1D8 0
+= ok
+? dmx 208 0
+
+# delete chan keeps cue data; re-patch brings it back
+> c13a50
+> rq1
+= ok
+> dc13
+= confirm
+>! dc13
+= ok
+? unpatched 13
+>! pc13 1a301
+= ok
+> g1T0
+= ok
+? chan 13 at 128
+
+# delete type: its fixtures are ignored in output
+> dp1
+= confirm
+=~ used by
+>! dp1
+= ok
+? dmx 301 0
+> c13a100
+= warn
+=~ no patched channels
+> dp1
+= error

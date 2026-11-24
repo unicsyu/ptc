@@ -19,13 +19,16 @@ make -C pos findchan     # pos/findchan.bin: hardware probe that walks raw DMX s
 ./host.elf               # X11 window that renders the engine/GUI (needs a display)
 ```
 
-Tests (host only). Build the host objects with `make` (or `make deps`) first:
+Tests (host only). Build the host objects with `make` first; `make clean` after deleting or renaming any source (see below):
 
 ```sh
-make -C tests && ./tests/serialization.host.elf   # round-trips a sample show_engine_t; prints "PASS"
+make -C tests check                                          # everything
+cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 ```
 
-There is only one test, `tests/serialization.c`. To add another, put a new `foo.c` with its own `main()` in `tests/`, add `foo.host.elf` to `TARGETS` in `tests/Makefile`, and define a stub `render_put_pixel()` (the GUI objects are linked in and need it).
+- `tests/ptcscript.c` runs `.ptc` scripts: lines of raw token keys (`> c1t5a50`), status asserts (`= warn`, `=~ text`), state asserts (`? dmx 101 128`, `? chan 1 at 128`, `? sel 5 4 3`), and clock steps (`~ 1500`). The full syntax is in the file's header comment. Add a test by adding a `.ptc` file to `tests/scripts/`.
+- `tests/serialization.c` is a field-by-field check of the wire format.
+- New test binaries need a stub `render_put_pixel()`, because the GUI objects get linked in.
 
 ## Build system details that bite
 
@@ -38,19 +41,28 @@ There is only one test, `tests/serialization.c`. To add another, put a new `foo.
 
 **Platform shim.** `lib/include/libshim.h` and `mem.h`/`pictl.h` switch on `PLATFORM`. On Pi, `printf`→`printk`, `malloc`/`kalloc`/`kfree` map to the custom aligned allocator (its identifiers are deliberately Chinese, e.g. `预制菜拼好饭`), and `kalloc_init()` must be called first. On host, `printk`→`printf`, `kalloc`/`kfree`→`malloc`/`free`, and `timer_get_msec()` is an inline `clock_gettime`. Engine and GUI code must use only these shimmed names so it builds for both platforms.
 
-**Engine (`engine/`)**: all show state lives in `show_engine_t`:
-- `device_list_head`: patched fixtures (`device_t`). `dmx_chan[prop]` is 1-based **relative to the fixture** and the output slot is `dmx_chan[prop] + dmx_offset`, so a fixture at DMX address N uses `dmx_offset = N-1`. Channel 0 means "property unmapped".
-- `cue_list_head`: cues, each a list of `transition_t {device_id, dmx_property, dmx_value}` plus a `duration` in ms. **`device_id` is the device's position in the device list** (`find_device_by_index`), not a stored ID.
-- `active_transitions_head`: live fades. `engine_tick()` interpolates them into `device_t.dmx_val`, then copies every device into `dmx_val[1..512]`. `dmx_val[0]` is the DMX start code and must stay 0. A live transition holds a **pointer** into its cue's transition, so the cue must outlive the fade.
-- Nothing in `engine/` turns a cue into live transitions yet. `cue_go()` exists only in `pos/enginetest.c`. That file's header comment is the best documentation of the engine's programming model.
-- `engine_cmdline_key()` / `cmdline_buffer` / `cmdline_display`: the keyboard command line. Single letters are command tokens (see the key encoding in `CMD.md`), and `engine_update_cmdline_display()` expands them for display. No parser or executor exists yet: Enter just clears the buffer.
-- `serialize_*`/`deserialize_*` produce a flat little-endian dump of the persistent state, not the cmdline or the live state. It is meant for persistence and for the host↔Pi link described in comments in `host/xfb.c` (host sends commands; Pi streams serialized state back). That link is not implemented.
+**Engine (`engine/`)**: the show model, compiled for both platforms. The authoritative user-facing spec is `CMD.md`; the reasoning behind each decision is in `DESIGN_QA.md`, an append-only record (question IDs like E9 or F16 are cited in comments).
+- `engine.h`: `show_engine_t`.
+  - `types[1..32]` are the fixture types (offsets per property, channel count, pan/tilt degree ranges, fixed defaults).
+  - `chan[1..999]` holds the patched fixtures (`{type, address}` + live values + `manual`/`fading` bitmasks + per-property fade slots).
+  - `cues` is a list sorted by number. Each cue is an absolute snapshot of `(chan, prop, value)`.
+  - The selection, `current_cue`, and `dmx[0..512]` (`[0]` is the start code).
+  - The type is the source of truth: a fixture's DMX slots are always derived from its type at tick time. Every value is stored 0–255.
+  - `engine_tick(e, now_ms)` advances fades and rebuilds `dmx[]`. The clock is passed in, so tests control time.
+- `cmd.c`: the **single** parse → validate → execute state machine (`cmd_eval`).
+  - The host calls it without `CMD_EXEC` on every keystroke, for tips; the executor (the Pi, or the host when offline) calls it with `CMD_EXEC`.
+  - Confirmations come back as `CR_CONFIRM`, and the caller re-runs with `CMD_CONFIRMED`.
+  - It uses a static `cmd_t` and is not reentrant.
+- `cmdline.c`: the line-editing front end (EDIT/WAIT/CONFIRM/DONE, clamp rewrite, 1 s reply timeout). It emits lines for the platform to send or execute.
+- `keys.h`: platform-neutral key codes and the token bytes. Letters are case-sensitive, and the shifted ones are tokens (`T` Time, `D` Default, `R` Range, `S` Load).
+- `wire.c`: explicit little-endian serialization with bounds checks, used for save files and full-state sync.
+- `sb.c`: a bounded string builder. The Pi's `printf` only knows `%d %u %x %c %s %p`, with no width or precision, so formatting goes through this.
 
 **GUI (`gui/`)**: platform-independent software renderer drawing a 1280×720 logical framebuffer (`gui_config.h`) through the platform-provided `render_put_pixel(x, y, rgb)`. `gui_render_engine_state()` draws the cue list, DMX values and command line from a `show_engine_t`.
 
-**Host (`host/xfb.c`)**: X11 window with an XShm framebuffer at 2× scale and a ~60 Hz loop. It feeds X11 **keysyms** straight into `engine_cmdline_key()`. Note that Enter is `0xff0d` and Backspace is `0xff08`, not ASCII.
+**Host (`host/xfb.c`)**: X11 window with an XShm framebuffer at 2× scale and a ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes and feeds them to `cmdline_key()`. There is no UART link yet, so commands run on the local engine (offline mode).
 
-**Pi (`pos/`)**: `notmain()` in `main.c`. DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s (4 µs per bit). `dmx_render_frame()` bit-packs a 513-slot frame (break, mark-after-break, 8N2 slots) into `dmx_frame_buffer` with a per-32-bit-word byte swap. `pcm_dma_start()` loops a DMA control block over that buffer forever. The main loop calls `engine_tick()` and re-renders into the same buffer while DMA keeps reading it (tearing is accepted). `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). The Pi build does not render the GUI yet (`render_put_pixel` is a stub). `lib/` has fb, USB HID, EMMC/FAT and UART drivers available.
+**Pi (`pos/`)**: `notmain()` in `main.c`. DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s (4 µs per bit). `dmx_render_frame()` bit-packs a 513-slot frame (break, mark-after-break, 8N2 slots) into `dmx_frame_buffer` with a per-32-bit-word byte swap. `pcm_dma_start()` loops a DMA control block over that buffer forever. The main loop calls `engine_tick(e, timer_get_msec())` and re-renders into the same buffer while DMA keeps reading it (tearing is accepted). `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). The Pi build does not render the GUI yet (`render_put_pixel` is a stub). `pos/enginetest.c` programs a show entirely through command strings, as an on-hardware end-to-end test. `lib/` has fb, USB HID, EMMC/FAT and UART drivers available.
 
 ## Hardware
 

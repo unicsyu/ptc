@@ -1,0 +1,50 @@
+#ifndef WIRE_H
+#define WIRE_H
+/*
+ * Explicit little-endian serialization of the persistent show state (F30).
+ * Used for save files and the FULL_STATE message. Fades are live state and
+ * are not serialized; each channel carries its manual/fading masks for display.
+ *
+ * Layout (all integers little-endian):
+ *   "PTCS" u16 format  u32 version  u32 current_cue
+ *   u16 n_types   { u16 id u8 n_defaults u16 chan_count u16 offset[PROP_COUNT]
+ *                   u16 pan_range u16 tilt_range { u16 off u8 val }*n_defaults }
+ *   u16 n_chans   { u16 chan u16 type u16 address u8 val[PROP_COUNT] u8 manual u8 fading }
+ *   u16 n_sel     { u16 chan }
+ *   u32 n_cues    { u32 number u32 time_ms u32 n_vals { u16 chan u8 prop u8 value } }
+ */
+#include "engine.h"
+
+#define WIRE_FORMAT 1
+
+typedef struct
+{
+    uint8_t *buf; // NULL = only count bytes
+    uint32_t cap;
+    uint32_t len;
+    int err;
+} wbuf_t;
+
+typedef struct
+{
+    const uint8_t *buf;
+    uint32_t len;
+    uint32_t pos;
+    int err;
+} rbuf_t;
+
+void w_u8(wbuf_t *w, uint8_t v);
+void w_u16(wbuf_t *w, uint16_t v);
+void w_u32(wbuf_t *w, uint32_t v);
+void w_bytes(wbuf_t *w, const void *p, uint32_t n);
+uint8_t r_u8(rbuf_t *r);
+uint16_t r_u16(rbuf_t *r);
+uint32_t r_u32(rbuf_t *r);
+void r_bytes(rbuf_t *r, void *p, uint32_t n);
+
+/* Returns bytes written, or -1 if cap is too small. buf == NULL returns the size needed. */
+int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap);
+/* Replaces e's contents. Returns 0, or -1 on malformed input (e is then reset). */
+int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len);
+
+#endif

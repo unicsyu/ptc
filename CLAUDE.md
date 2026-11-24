@@ -83,6 +83,10 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `pos/sdtest.c` is a read-only SD probe that lists the root directory.
 - The Pi lib has no `memcmp`.
 
+**Setup scripts:** `setups/*.cmd` hold command lines (one per line, `#` comments), e.g. `setups/movers.cmd` defines the bench movers' types (2, 3, with color wheels) and patches them as 101–103.
+- `tools/typeinto.py FILE` types a script into a running `host.elf` window. It sends key events with `xdotool --window`; the client window is the one sized at an exact multiple of 1280×720, not the WM frame that is also named "PTC". It checks the reply color after each line and stops on anything but OK.
+- `host/ptcctl.host.elf --yes --file FILE` runs a script without the GUI, but only while no console has the tty open.
+
 Hardware test loop: `pi --reboot <bin> < /dev/null` power-cycles the Pi, loads, and exits; then talk to `/dev/ttyUSB0` at 1152000 (`tools/uarttest.py`, `tools/readtty.py SECONDS` for raw mini-UART output, `ptcctl`).
 
 ## Hardware

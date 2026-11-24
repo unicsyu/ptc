@@ -5,6 +5,7 @@
  *
  *   --boot      run the boot command first (PTC_BOOT_CMD, default `pi --reboot <repo>/main.bin`)
  *   --yes       answer confirmations with Enter (re-send confirmed)
+ *   --file F    run F's lines first (one command line each, '#' comments)
  *   ARG         a command line in key bytes (e.g. 'c1t5a50'), or:
  *               ~MS          keep the link running for MS ms
  *               ?dmx A N     print DMX slots A..A+N-1 from the last LIVE frame
@@ -114,12 +115,15 @@ static void repo_dir(char *out, size_t n)
 int main(int argc, char **argv)
 {
     int boot = 0, yes = 0, i = 1, rc = 0;
+    const char *file = 0;
     for (; i < argc && argv[i][0] == '-' && argv[i][1] == '-'; i++)
     {
         if (!strcmp(argv[i], "--boot"))
             boot = 1;
         else if (!strcmp(argv[i], "--yes"))
             yes = 1;
+        else if (!strcmp(argv[i], "--file") && i + 1 < argc)
+            file = argv[++i];
         else
         {
             fprintf(stderr, "unknown option %s\n", argv[i]);
@@ -153,6 +157,33 @@ int main(int argc, char **argv)
     }
     printf("connected: %s, uptime %u ms, DMX %u Hz\n", pl.tty, pl.uptime_ms, pl.dmx_hz);
     print_show();
+
+    if (file)
+    {
+        FILE *f = fopen(file, "r");
+        if (!f)
+        {
+            printf("cannot open %s\n", file);
+            return 1;
+        }
+        char line[CMD_MAX_LINE + 64];
+        while (fgets(line, sizeof(line), f))
+        {
+            char *hash = strstr(line, "  #"); /* trailing comment */
+            if (hash)
+                *hash = 0;
+            size_t n = strlen(line);
+            while (n && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' '))
+                line[--n] = 0;
+            if (n && line[0] != '#' && run_cmd(line, 0, yes) < 0)
+            {
+                rc = 1;
+                printf("stopped at the first failing line\n");
+                break;
+            }
+        }
+        fclose(f);
+    }
 
     for (; i < argc; i++)
     {

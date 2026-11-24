@@ -35,6 +35,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 ## Build system details that bite
 
 - Every module (`lib`, `engine`, `gui`, `pos/src`) compiles each `.c` twice, to `*.pi.o` (`-DPLATFORM=1`) and `*.host.o` (`-DPLATFORM=2`). `lib` builds only `.pi.o`, so lib code is Pi-only. The host gets libc through shims.
+- Header dependencies are tracked (`-MMD -MP` in `scripts/Makefile.gcc`, `.d` files next to the objects). Before that, editing a struct in a header silently linked stale objects (it crashed `linktest`). Test binaries are only relinked by `make -C tests`.
 - Linking is done by `find`: the host links **every `*.host.o` in the repo** outside `host/` (and `tests/`), and the Pi links **every `*.pi.o`** outside `pos/`, plus `pos/src/*.pi.o`. A stale object from a deleted or renamed source is still linked, so run `make clean` after removing files. Each binary must provide its own `notmain()` (Pi) or `main()` (host) and its own `render_put_pixel()`.
 - Include paths come from every `include/` directory in the tree (`-I` for each), so header names must be unique across modules.
 - Pi binaries link with `scripts/memmap.ld`. `.list` disassembly is written next to each `.bin`.
@@ -50,6 +51,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
   - `cues` is a list sorted by number. Each cue is an absolute snapshot of `(chan, prop, value)`.
   - The selection, `current_cue`, and `dmx[0..512]` (`[0]` is the start code).
   - The type is the source of truth: a fixture's DMX slots are always derived from its type at tick time. Every value is stored 0–255.
+  - Color wheels: a type may carry a wheel table (`wheel_offset`, `wheel[]` = DMX value + approximate RGB). `engine_has_prop()` then reports R/G/B/W as present, so Color, cues and fades work unchanged, and `engine_wheel_pick()` maps the color's fade *target* (hue only) to the nearest entry at tick time. Wire format 3 carries the table; format 2 files still load.
   - `engine_tick(e, now_ms)` advances fades and rebuilds `dmx[]`. The clock is passed in, so tests control time.
 - `cmd.c`: the **single** parse → validate → execute state machine (`cmd_eval`).
   - The host calls it without `CMD_EXEC` on every keystroke, for tips; the executor (the Pi, or the host when offline) calls it with `CMD_EXEC`.

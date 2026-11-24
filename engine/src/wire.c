@@ -93,6 +93,15 @@ int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
             w_u16(&w, ft->defaults[i].offset);
             w_u8(&w, ft->defaults[i].value);
         }
+        w_u16(&w, ft->wheel_offset);
+        w_u8(&w, ft->n_wheel);
+        for (uint32_t i = 0; i < ft->n_wheel; i++)
+        {
+            w_u8(&w, ft->wheel[i].dmx);
+            w_u8(&w, ft->wheel[i].r);
+            w_u8(&w, ft->wheel[i].g);
+            w_u8(&w, ft->wheel[i].b);
+        }
     }
 
     n = 0;
@@ -165,7 +174,8 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
     r_bytes(&r, magic, 4);
     if (r.err || magic[0] != 'P' || magic[1] != 'T' || magic[2] != 'C' || magic[3] != 'S')
         return fail(e);
-    if (r_u16(&r) != WIRE_FORMAT)
+    uint32_t format = r_u16(&r);
+    if (format < 2 || format > WIRE_FORMAT) /* 2: before color wheels; read as "no wheel" */
         return fail(e);
     e->version = r_u32(&r);
     e->current_cue = r_u32(&r);
@@ -190,6 +200,19 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
         {
             ft->defaults[k].offset = r_u16(&r);
             ft->defaults[k].value = r_u8(&r);
+        }
+        if (format < 3)
+            continue;
+        ft->wheel_offset = r_u16(&r);
+        ft->n_wheel = r_u8(&r);
+        if (ft->n_wheel > MAX_WHEEL)
+            return fail(e);
+        for (uint32_t k = 0; k < ft->n_wheel; k++)
+        {
+            ft->wheel[k].dmx = r_u8(&r);
+            ft->wheel[k].r = r_u8(&r);
+            ft->wheel[k].g = r_u8(&r);
+            ft->wheel[k].b = r_u8(&r);
         }
     }
 

@@ -36,9 +36,61 @@ const fixture_type_t *engine_dev_type(const show_engine_t *e, const device_t *d)
     return &e->types[d->type];
 }
 
+int engine_has_wheel(const fixture_type_t *t)
+{
+    return t && t->wheel_offset && t->n_wheel;
+}
+
 int engine_has_prop(const fixture_type_t *t, prop_t p)
 {
-    return t && t->offset[p] != 0;
+    if (!t)
+        return 0;
+    if (t->offset[p])
+        return 1;
+    return (p == P_RED || p == P_GREEN || p == P_BLUE || p == P_WHITE) && engine_has_wheel(t);
+}
+
+/* Scale so the largest component is 255: compare hue and saturation, not
+ * brightness (a wheel cannot dim). Black counts as white (open). */
+static void normalize(uint32_t c[3])
+{
+    uint32_t m = c[0] > c[1] ? c[0] : c[1];
+    if (c[2] > m)
+        m = c[2];
+    for (int k = 0; k < 3; k++)
+        c[k] = m ? c[k] * 255u / m : 255u;
+}
+
+int engine_wheel_pick(const fixture_type_t *t, const device_t *d)
+{
+    if (!engine_has_wheel(t))
+        return -1;
+    uint32_t want[3], w = engine_target(d, P_WHITE);
+    for (int k = 0; k < 3; k++)
+    {
+        want[k] = engine_target(d, (prop_t)(P_RED + k)) + w;
+        if (want[k] > 255)
+            want[k] = 255;
+    }
+    normalize(want);
+    int best = 0;
+    uint32_t best_d = 0xFFFFFFFFu;
+    for (int i = 0; i < t->n_wheel; i++)
+    {
+        uint32_t have[3] = {t->wheel[i].r, t->wheel[i].g, t->wheel[i].b}, dist = 0;
+        normalize(have);
+        for (int k = 0; k < 3; k++)
+        {
+            int32_t diff = (int32_t)have[k] - (int32_t)want[k];
+            dist += (uint32_t)(diff * diff);
+        }
+        if (dist < best_d)
+        {
+            best_d = dist;
+            best = i;
+        }
+    }
+    return best;
 }
 
 uint8_t engine_target(const device_t *d, prop_t p)
@@ -93,6 +145,9 @@ void engine_tick(show_engine_t *e, uint32_t now_ms)
         for (uint32_t p = 0; p < PROP_COUNT; p++)
             if (t->offset[p])
                 write_slot(e, d->address + t->offset[p] - 1, d->val[p]);
+        int w = engine_wheel_pick(t, d);
+        if (w >= 0)
+            write_slot(e, d->address + t->wheel_offset - 1, t->wheel[w].dmx);
     }
     e->dmx[0] = 0;
 }
@@ -213,7 +268,7 @@ static int snapshot(show_engine_t *e, cue_t *c)
     {
         const fixture_type_t *t = engine_dev_type(e, e->chan[ch]);
         for (uint32_t p = 0; t && p < PROP_COUNT; p++)
-            if (t->offset[p])
+            if (engine_has_prop(t, (prop_t)p))
                 n++;
     }
     cue_val_t *vals = 0;
@@ -230,7 +285,7 @@ static int snapshot(show_engine_t *e, cue_t *c)
         const fixture_type_t *t = engine_dev_type(e, d);
         for (uint32_t p = 0; t && p < PROP_COUNT; p++)
         {
-            if (!t->offset[p])
+            if (!engine_has_prop(t, (prop_t)p))
                 continue;
             vals[i].chan = ch;
             vals[i].prop = p;

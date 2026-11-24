@@ -1,0 +1,66 @@
+# Color wheels: a type with a wheel table takes Color like an RGB fixture;
+# output sends the DMX value of the nearest wheel entry (hue, not brightness).
+
+# small mover (manual chart): wheel on 5, centers of each range
+> p3c11a8l1 3D7 0w5 5 100 100 100+15 100 0 0+25 0 100 0+35 0 0 100+45 100 90 0+55 100 50 0+65 40 70 100+75 100 40 70
+= ok
+? display p3w5 5 100 100 100+15 100 0 0 | Patch 3 Wheel 5 5 100 100 100 + 15 100 0 0
+> pc2 3a12
+= ok
+
+# no color yet (0 0 0) counts as open white
+? dmx 16 5
+> c2i100 0 0
+= ok
+? dmx 16 15
+? chan 2 red 255
+# brightness does not matter, hue does
+> c2i40 0 0
+? dmx 16 15
+> c2i100 55 0
+? dmx 16 55
+> c2i0 0 60
+? dmx 16 35
+> c2i100 100 100
+? dmx 16 5
+# white channel mixes in: blue + white -> light blue
+> c2i0 0 100 60
+? dmx 16 65
+# Color with a fade: the wheel goes to the target at once
+> c2i0 100 0T4
+= ok
+? dmx 16 25
+~ 2000
+? dmx 16 25
+
+# cues store the wheel fixture's color
+> c2i100 0 0
+> rq1
+> c2i0 0 100
+> rq2
+> g1
+? dmx 16 15
+> g2
+? dmx 16 35
+
+# a type can have both RGB channels and a wheel
+> p4c6a1i2 3 4w5 0 100 100 100+20 100 0 0
+> pc5 4a100
+> c5i100 0 0
+? dmx 101 255
+? dmx 104 20
+
+# errors
+p p3w12 0 100 100 100
+= error
+=~ exceeds channel count
+p p3w5 0 100 100
+= incomplete
+p p3w5 300 100 100 100
+? fixed p3w5 255 100 100 100
+p p6w1 0 1 1 1+1 1 1 1+2 1 1 1+3 1 1 1+4 1 1 1+5 1 1 1+6 1 1 1+7 1 1 1+8 1 1 1+9 1 1 1+10 1 1 1+11 1 1 1+12 1 1 1+13 1 1 1+14 1 1 1+15 1 1 1+16 1 1 1
+= syntax
+=~ 16 max
+
+# the wheel table survives serialization
+? roundtrip

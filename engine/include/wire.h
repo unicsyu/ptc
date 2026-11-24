@@ -10,7 +10,8 @@
  * Layout (all integers little-endian):
  *   "PTCS" u16 format  u32 version  u32 current_cue
  *   u16 n_types   { u16 id u8 n_defaults u16 chan_count u16 offset[PROP_COUNT]
- *                   u16 pan_range u16 tilt_range { u16 off u8 val }*n_defaults }
+ *                   u16 pan_range u16 tilt_range { u16 off u8 val }*n_defaults
+ *                   u16 wheel_offset u8 n_wheel { u8 dmx u8 r u8 g u8 b }*n_wheel }
  *   u16 n_chans   { u16 chan u16 type u16 address u8 val[PROP_COUNT] u8 manual u8 fading
  *                   { u8 start u8 target u32 elapsed_ms u32 remaining_ms } per fading prop }
  *   u16 n_sel     { u16 chan }
@@ -18,7 +19,7 @@
  */
 #include "engine.h"
 
-#define WIRE_FORMAT 2
+#define WIRE_FORMAT 3 /* 2 (no wheel table) is still read */
 
 typedef struct
 {

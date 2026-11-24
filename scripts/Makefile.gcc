@@ -16,6 +16,16 @@ CFLAGS ?=
 CFLAGS += -O -Wall -std=gnu99
 CFLAGS += $(LIB_I)
 
+# Header dependencies: each object also writes a .d file listing the headers
+# it read, so editing a header (e.g. a struct in engine.h) rebuilds everything
+# that uses it instead of linking stale objects.
+DEPFLAGS := -MMD -MP
+CFLAGS += $(DEPFLAGS)
+PICFLAGS += $(DEPFLAGS)
+# (.d files hold rules: keep `all` as the default goal of every module Makefile)
+.DEFAULT_GOAL := all
+-include $(shell find . -name '*.d' 2>/dev/null)
+
 %.host.o: %.c
 	@printf "\033[32mCompiling %s...\033[0m\n" "$(abspath $@)"
 	$(CC) $(CFLAGS) -DPLATFORM=2 -c $< -o $@

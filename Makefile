@@ -28,3 +28,4 @@ clean:
 	$(MAKE) -C $(REPO_ROOT)/pos clean
 	$(MAKE) -C $(REPO_ROOT)/engine clean
 	rm -f host.elf
+	find $(REPO_ROOT) -name '*.d' -not -path '*/.git/*' -delete

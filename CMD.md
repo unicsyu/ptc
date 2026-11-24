@@ -23,7 +23,7 @@ Letters are **case-sensitive**: uppercase means Shift+letter.
 | `S` | Load | `D` | Default | `R` | Range |
 | `0`–`9` | digit | `.` | decimal point | Space | number separator |
 
-Free keys: `b e h j n v w x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
+`w` is Wheel (type definitions only, see §4). Free keys: `b e h j n v x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
 
 ### Editing and immediate keys
 
@@ -78,7 +78,9 @@ typeattr    = "c" int                              (* total channel count, manda
             | "i" int " " int " " int [ " " int ]  (* R G B [W] offsets *)
             | "l" int " " int [ "R" int " " int ]  (* pan tilt offsets [pan-range tilt-range] *)
             | "k" int                              (* focus offset *)
-            | "D" int " " int ;                    (* default: offset, raw DMX value *)
+            | "D" int " " int                      (* default: offset, raw DMX value *)
+            | "w" int " " wheelent { "+" wheelent } ; (* color wheel: offset, then its colors *)
+wheelent    = int " " pct " " pct " " pct ;        (* DMX value, then roughly what it looks like, R G B % *)
 
 delete_cmd  = "d" "c" chanlist                     (* unpatch channels *)
             | "d" "q" cuenum
@@ -161,6 +163,12 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` �
 - `Delete Chan` unpatches. The channel's values stay in cues and come back if it is re-patched (E5).
 - `Delete Patch <type>`: fixtures of a deleted type are ignored in output and in the UI until the type is redefined (E16).
 - Defaults (`D`) are always output and never stored in cues.
+- **Color wheels** (`w`): a type can list its wheel colors, e.g. `p3w5 5 100 100 100+15 100 0 0` (wheel on slot 5; DMX 5 is white, 15 is red). Up to 16 entries; a new `w` replaces the whole table.
+  - A wheel fixture takes Color like an RGB fixture: `c2i100 0 0` stores R/G/B/W on the channel (and in cues). The output sends the DMX value of the nearest wheel entry.
+  - Matching compares hue and saturation, not brightness, since a wheel cannot dim. Color 0 0 0 counts as open white. W is mixed in, like on the swatch.
+  - The wheel always moves at once, to the fade's target color. It never passes through other colors during a timed fade.
+  - Pick each entry's DMX value from the middle of its range, and leave out split colors and the spin range, so the engine never sends them.
+  - A type may have RGB channels and a wheel at the same time; both are driven.
 
 ### Files
 `Save n` / `Load n` use numbered show slots 1–99 (`SHOWn.PTC`, the show in `wire.h` format).

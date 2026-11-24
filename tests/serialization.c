@@ -99,6 +99,19 @@ int main(void)
     buf[0] = 'X';
     CHECK(engine_deserialize(&b, buf, len) == -1, "bad magic accepted");
 
+    /* a format-2 file (before color wheels) still loads */
+    FILE *f2 = fopen("data/format2.ptc", "rb");
+    CHECK(f2 != 0, "data/format2.ptc missing (run from tests/)");
+    if (f2)
+    {
+        static uint8_t old[4096];
+        int n2 = (int)fread(old, 1, sizeof(old), f2);
+        fclose(f2);
+        CHECK(engine_deserialize(&b, old, n2) == 0, "format 2 rejected");
+        CHECK(b.types[1].defined && b.types[1].chan_count == 8 && b.types[1].n_wheel == 0, "format 2 type");
+        CHECK(b.chan[2] && b.chan[2]->address == 12 && engine_cue_count(&b) == 2, "format 2 patch and cues");
+    }
+
     engine_reset(&a);
     engine_reset(&b);
     free(buf);

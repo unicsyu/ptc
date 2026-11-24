@@ -438,6 +438,13 @@ static void render_tile(show_engine_t *e, uint32_t chan, device_t *d, int x, int
             uint32_t v = d->val[P_RED + k] + w;
             rgb = (rgb << 8) | (v > 255 ? 255 : v);
         }
+        int wi = engine_wheel_pick(t, d);
+        if (wi >= 0 && !t->offset[P_RED] && !t->offset[P_GREEN] && !t->offset[P_BLUE])
+        {
+            /* wheel-only fixture: show the color it is really on */
+            const wheel_slot_t *ws = &t->wheel[wi];
+            rgb = ((uint32_t)ws->r << 16) | ((uint32_t)ws->g << 8) | ws->b;
+        }
         uint32_t c = prop_color(d, cmask);
         gui_draw_rect(x + 4, y + 2, 28, 12, rgb);
         gui_draw_frame(x + 3, y + 1, 30, 14, c == C_TEXT ? C_LINE : c);
@@ -672,7 +679,7 @@ static void render_patch_types(gui_t *g, show_engine_t *e)
         total += e->types[t].defined;
     if (!total)
     {
-        gui_draw_string("No types: p<type>c<count>a<int offset>i<r g b>l<pan tilt>k<focus>D<slot value>", MARGIN, y,
+        gui_draw_string("No types: p<type>c<count>a<int offset>i<r g b>l<pan tilt>k<focus>D<slot value>w<slot dmx r g b+...>", MARGIN, y,
                         C_DIM);
         return;
     }
@@ -724,7 +731,19 @@ static void render_patch_types(gui_t *g, show_engine_t *e)
             sb_putu(&sb, t->defaults[k].value);
             sb_putc(&sb, ' ');
         }
+        if (engine_has_wheel(t))
+        {
+            sb_puts(&sb, GUI_SGR("96") " wheel@");
+            sb_putu(&sb, t->wheel_offset);
+            sb_puts(&sb, ": ");
+            sb_putu(&sb, t->n_wheel);
+            sb_puts(&sb, " colors");
+        }
         gui_draw_string(buf, x_def, y, C_TEXT);
+        /* the wheel's colors as small swatches, after the text */
+        int sx = x_def + gui_text_width(buf) + FW;
+        for (int k = 0; k < t->n_wheel && sx + 12 < RAW_FB_W - MARGIN; k++, sx += 12)
+            gui_draw_rect(sx, y + 3, 10, 10, ((uint32_t)t->wheel[k].r << 16) | ((uint32_t)t->wheel[k].g << 8) | t->wheel[k].b);
         y += ROW_H;
     }
 }

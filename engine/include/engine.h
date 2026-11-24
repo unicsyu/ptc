@@ -19,6 +19,7 @@
 #define MAX_TYPE 32
 #define DMX_UNIVERSE 512
 #define MAX_DEFAULTS 16
+#define MAX_WHEEL 16 /* color wheel entries per type */
 
 #define DEFAULT_CUE_TIME_MS 3000
 #define DEFAULT_PAN_RANGE 540
@@ -46,6 +47,14 @@ typedef struct
     uint8_t value;   // raw DMX
 } type_default_t;
 
+/* One color-wheel position: the DMX value that selects it and roughly what it
+ * looks like (0-255 per component). */
+typedef struct
+{
+    uint8_t dmx;
+    uint8_t r, g, b;
+} wheel_slot_t;
+
 typedef struct
 {
     uint8_t defined;
@@ -55,6 +64,11 @@ typedef struct
     uint16_t tilt_range;         // degrees
     uint8_t n_defaults;
     type_default_t defaults[MAX_DEFAULTS];
+    /* Color wheel: a fixture without RGB channels still takes Color. Its
+     * R/G/B/W values pick the nearest wheel entry at output time. */
+    uint16_t wheel_offset; // 1-based slot of the wheel channel, 0 = none
+    uint8_t n_wheel;
+    wheel_slot_t wheel[MAX_WHEEL];
 } fixture_type_t;
 
 typedef struct
@@ -119,6 +133,10 @@ uint32_t engine_cue_count(show_engine_t *e);
 int engine_is_modified(const show_engine_t *e); // any manual value set
 int engine_is_selected(const show_engine_t *e, uint32_t chan);
 uint8_t engine_target(const device_t *d, prop_t p); // fade target if fading, else value
+int engine_has_wheel(const fixture_type_t *t);
+/* Wheel entry for the device's color (fade targets, so the wheel moves once
+ * at the start of a fade instead of passing through colors). -1 if none. */
+int engine_wheel_pick(const fixture_type_t *t, const device_t *d);
 
 /* mutators (validation is done by cmd.c; these assume valid input) */
 void engine_set_selection(show_engine_t *e, const uint16_t *chans, uint32_t n);

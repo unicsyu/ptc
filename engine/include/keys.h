@@ -31,6 +31,7 @@
 #define TOK_TIME 'T'
 #define TOK_DEFAULT 'D'
 #define TOK_RANGE 'R'
+#define TOK_WHEEL 'w' /* color wheel table in a type definition */
 #define TOK_DOT '.'
 #define TOK_SEP ' '
 

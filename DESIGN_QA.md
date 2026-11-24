@@ -849,3 +849,14 @@ FYI, no answers needed. Where the build differs from the plan above, and why. `C
 - **F12:** the default boot command is `pi --reboot <repo>/main.bin`, so the Pi is power-cycled first.
 - **Pi DMX rate:** the status bar shows 34 Hz. The frame buffer is padded to `DMX_SLOTS + 400` bytes, so each frame is 7296 bits at 250 kbit/s. Trimming the padding would raise the rate toward 44 Hz, if that matters.
 
+---
+
+# Implementation notes: color wheels (2026-11-24)
+
+Decided in chat (option 3 of three): wheel fixtures take Color like RGB fixtures, and the engine picks the nearest wheel color. Details are in `CMD.md` §4 (Color wheels).
+- **No new property.** The wheel is a per-type table (DMX value + approximate RGB, up to 16 entries) behind the existing R/G/B/W values, so the cue format and the manual/fading masks did not change.
+- **Wire format 3** adds the table to types. Format-2 files (shows saved before this) still load.
+- **Small mover:** the manual's chart shows it runs in **11-channel mode**, not 8. Slots 9–11 are pan/tilt speed, auto/sound and reset. The bench addresses 1 and 12 match the manual's 11-channel table.
+- **Small mover gobo:** slot 6 = 10 selected Gobo 1 (open is 0–7), so the new type line sets it to 0.
+- **Big mover:** its wheel positions are evenly spaced below 50% (DMX 0–127); 50% and up is auto rotation. The entries use the middle of each 8-wide step (4, 12, … 116), in the order observed. The two repeated whites are left out, because open white at 4 covers them.
+

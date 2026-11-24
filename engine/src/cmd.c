@@ -53,6 +53,7 @@ typedef enum
 #define TA_POS 8u
 #define TA_RANGE 16u
 #define TA_FOCUS 32u
+#define TA_WHEEL 64u
 
 typedef struct
 {
@@ -81,6 +82,9 @@ typedef struct
     uint8_t t_ncolor;
     uint8_t t_ndef;
     type_default_t t_def[MAX_DEFAULTS];
+    uint16_t t_wheel_off;
+    uint8_t t_nwheel;
+    wheel_slot_t t_wheel[MAX_WHEEL];
 } cmd_t;
 
 /* Static: cmd_t is ~2 KB and the Pi stack is small. Not reentrant. */
@@ -449,16 +453,16 @@ static void p_typeattrs(parser_t *p)
         if (!ch)
         {
             if (!any)
-                p_incomplete(p, "Chan At Color Pos Focus Default");
+                p_incomplete(p, "Chan At Color Pos Focus Default Wheel");
             return;
         }
         if (ch != TOK_CHAN && ch != TOK_AT && ch != TOK_COLOR && ch != TOK_POS &&
-            ch != TOK_FOCUS && ch != TOK_DEFAULT)
+            ch != TOK_FOCUS && ch != TOK_DEFAULT && ch != TOK_WHEEL)
         {
             if (!any)
             {
                 skip_sp(p);
-                p_syntax(p, "expected Chan At Color Pos Focus Default", 0);
+                p_syntax(p, "expected Chan At Color Pos Focus Default Wheel", 0);
             }
             return;
         }
@@ -505,6 +509,36 @@ static void p_typeattrs(parser_t *p)
         case TOK_FOCUS:
             cmd.t_focus = p_num(p, 1, DMX_UNIVERSE, 0, "focus offset");
             cmd.tattr |= TA_FOCUS;
+            break;
+        case TOK_WHEEL:
+            /* w <slot> <dmx> <r> <g> <b> { + <dmx> <r> <g> <b> }: replaces the table */
+            cmd.t_wheel_off = p_num(p, 1, DMX_UNIVERSE, 0, "wheel offset");
+            cmd.t_nwheel = 0;
+            cmd.tattr |= TA_WHEEL;
+            do
+            {
+                if (cmd.t_nwheel >= MAX_WHEEL)
+                {
+                    p_syntax(p, "too many wheel colors (16 max)", 0);
+                    return;
+                }
+                wheel_slot_t *w = &cmd.t_wheel[cmd.t_nwheel];
+                if (cmd.t_nwheel == 0)
+                    p_sep(p, "wheel DMX value"); /* later entries follow a + */
+                else
+                    skip_sp(p);
+                w->dmx = (uint8_t)p_num(p, 0, 255, 1, "wheel DMX value");
+                static const char *what[3] = {"wheel red %", "wheel green %", "wheel blue %"};
+                uint8_t *rgb[3] = {&w->r, &w->g, &w->b};
+                for (int k = 0; k < 3; k++)
+                {
+                    p_sep(p, what[k]);
+                    *rgb[k] = (uint8_t)((p_num(p, 0, 100, 1, what[k]) * 255 + 50) / 100);
+                }
+                if (p->fail)
+                    return;
+                cmd.t_nwheel++;
+            } while (accept(p, TOK_AND));
             break;
         case TOK_DEFAULT:
         {
@@ -559,6 +593,7 @@ static const char *tok_word(int c)
     case TOK_TIME: return "Time";
     case TOK_DEFAULT: return "Default";
     case TOK_RANGE: return "Range";
+    case TOK_WHEEL: return "Wheel";
     case TOK_NEXT: return "Next";
     case TOK_PREV: return "Prev";
     case TOK_CLEARSEL: return "Clear";
@@ -1100,6 +1135,12 @@ static void do_patch_type(ctx_t *x)
     }
     if (cmd.tattr & TA_FOCUS)
         t.offset[P_FOCUS] = cmd.t_focus;
+    if (cmd.tattr & TA_WHEEL)
+    {
+        t.wheel_offset = cmd.t_wheel_off;
+        t.n_wheel = cmd.t_nwheel;
+        memcpy(t.wheel, cmd.t_wheel, sizeof(t.wheel));
+    }
     for (uint32_t k = 0; k < cmd.t_ndef; k++)
     {
         uint32_t j;
@@ -1127,6 +1168,8 @@ static void do_patch_type(ctx_t *x)
         for (uint32_t k = 0; k < t.n_defaults; k++)
             if (t.defaults[k].offset > worst)
                 worst = t.defaults[k].offset;
+        if (t.wheel_offset > worst)
+            worst = t.wheel_offset;
         if (worst > t.chan_count)
         {
             sb_t sb;

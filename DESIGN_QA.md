@@ -763,3 +763,72 @@ Use red/blue/green, plus white for unchanged? Should "moved" mean currently fadi
 Raw key letters in tests, or the expanded words (`Chan 1 Thru 5 At 50`)?
 
 **A:**  sounds good! Raw key is ok!
+
+---
+
+# Round 3 follow-ups (2026-11-23)
+
+Small leftovers from round 2. The full grammar draft is now in `CMD.md`; review that too.
+
+**R1. Update semantics (F22).** EOS `Update Cue 5` writes the current live state into cue 5. In absolute mode that's the same as re-recording, just without the overwrite confirm. What does `Update Cue 5 Time 3` do?
+- (a) Changes **only** the time; values stay as recorded.
+- (b) Re-snapshots the values **and** sets the time.
+- (c) `Update Cue 5` re-snapshots and keeps the old time. `Update Cue 5 Time 3` changes only the time. (Behavior depends on whether Time is present.)
+
+Suggested: (c).
+
+**A:**
+
+**R2. Boot command and tty (F2/F3).** The plan:
+- Env var `PTC_BOOT_CMD` overrides the whole boot command. The default is `pi <repo>/main.bin`.
+- The host runs it with stdin = `/dev/null` (so `pi` exits after loading) and scrapes the tty from its output (`using first available: /dev/ttyUSBx`).
+- Without booting, the host runs `pi --list` and takes the first `Available CP210x device:` line.
+
+Questions:
+- Is that right?
+- Which hotkey boots? Suggested: F12.
+
+**A:**
+
+**R3. PL011 switch (F1 = c).** The plan: the Pi boots on the mini UART (bootloader), then a small init sequence:
+1. flush the mini UART;
+2. set the UART clock via the mailbox (the default 3 MHz can't reach 1152000 baud; 48 MHz can);
+3. switch GPIO14/15 from ALT5 to ALT0;
+4. bring up the PL011 at the **same 1152000 baud**;
+5. send over DMA channel 1 (channel 0 is PCM).
+
+So the same adapter and same baud work, and the host needs no change. Correct? Anything printed before the switch is drained and ignored by the host.
+
+**A:**
+
+**R4. What clears the selection (F16, "EOS way").** I believe EOS keeps the selection after Record, Goto and plain channel commands. Only a new channel selection, or Clear on an empty line, deselects. So: Esc on a non-empty line clears the line; Esc on an empty line clears the selection (sent to the Pi). Patch commands don't touch the selection. Correct?
+
+**A:**
+
+**R5. Several type attributes on one line (F11).** `Patch 1 Chan 12 At 1 Color 3 4 5 Pos 6 7 R 540 270 D 8 255`: allowed? (The grammar allows it.)
+
+**A:**
+
+**R6. Line after OK (F19).** After the Pi replies OK, the line stays, ending in a ◆ (the EOS-style "command executed" diamond). The next typed key starts a fresh line. If that key is an action (At, Color, ...), the new line applies to the selection (`At 50` → `Chan <sel> At 50`, as in EOS). Backspace on a ◆ line: clear it, or reopen it for editing? Suggested: clear.
+
+**A:**
+
+**R7. Confirms, full list.** Pi asks before:
+- Record onto an existing cue;
+- Move onto an existing cue;
+- Patch Chan onto an already-patched channel;
+- **Delete** (cue/chan/type, EOS double-Enter);
+- Save onto an existing slot;
+- Load (it replaces the show).
+
+Add or remove any?
+
+**A:**
+
+**R8. Save while connected (F21).** `Save 3` while connected: the Pi writes `SHOW3.PTC` to SD, and the host writes the same bytes to a local `shows/SHOW3.PTC`. Offline: the host writes only locally. `Load 3` while connected loads from the Pi's SD; offline, it loads locally. OK?
+
+**A:**
+
+**R9. Pos range default.** If a type has Pos but no `R`, default to 540 × 270 degrees, or require R?
+
+**A:**

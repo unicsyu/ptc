@@ -1,45 +1,183 @@
-# Supported commands
+# PTC command line
 
-Currently we only support absolute mode for cues, each cue is an absolute state.
+Spec for the console command line. Design decisions and their reasoning are recorded in `DESIGN_QA.md`
+(question IDs like E9, G6, F16 refer to it). Items marked **OPEN(Rn)** wait on round-3 answers there.
 
-## Key encoding:
-- c: Chan
-- t: Thru
-- a: At
-- r: Record
-- q: Cue
-- g: Goto Cue
-- d: Delete
-- m: Move
-- p: Patch
-- i: Color
-- o: Pos
-- u: Focus
-- SPACE: `Next Cue \n`, includes a newline to issue the command directly
-- Backspace: `Previous Cue \n`, includes a newline to issue the command directly
+The model is absolute cues, live output (no blind), and EOS-style syntax.
 
-## Setup commands
-- `Patch <type> <At/Color/Pos/Focus> <val> [Chan <total>]`: patch the given type of light (number)'s property with the specified DMX offset, with optional total number of DMX channels specified
-- `Patch Chan {<x> [Thru <y>], ...} <type> <offset>`: Patch the logic channel to be specific type of light, starting at offset, and automatically incrementing for subsequent channels in the range based on the total number of channels
-- `Delete Chan {<x> [Thru <y>], ...}`: delete the specified channels from the patch
+## 1. Keys
 
-## State management
-### Channels
-All channel commands starts with `Chan {<x> [Thru <y>], ...} <command>`.
-Where `command` can be:
-- `At <val>`: brightness at `<val>` percent
-- `Color <R> <G> <B>`: color with red `<R>`, green `<G>`, and blue `<B>` components
-- `Pos <X> <Y>`: position with X for pan and Y for tilt
-- `Focus <val>`: focus at `<val>` percent
+### Tokens
+
+The command buffer holds one byte per key, and that byte string is exactly what gets sent to the Pi.
+Letters are **case-sensitive**: uppercase means Shift+letter.
+
+| key | token | key | token | key | token |
+|---|---|---|---|---|---|
+| `c` | Chan | `r` | Record | `i` | Color |
+| `t` | Thru | `u` | Update | `l` | Pos |
+| `a` | At | `g` | Goto Cue (one token) | `k` | Focus |
+| `+` | And (list) | `m` | Move | `f` | Full |
+| `q` | Cue | `d` | Delete | `o` | Out |
+| `p` | Patch | `s` | Save | `T` | Time |
+| `S` | Load | `D` | Default | `R` | Range |
+| `0`–`9` | digit | `.` | decimal point | Space | number separator |
+
+Free keys: `b e h j n v w x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
+
+### Editing and immediate keys
+
+These keys never enter the buffer.
+
+| key | effect |
+|---|---|
+| Enter | Submit the line (see §5). If the line is waiting for a confirm, Enter confirms. |
+| Esc | Clear the line. On an empty line, clear the selection (sends a clear-selection command). If waiting for a confirm, Esc cancels. **OPEN(R4)** |
+| Backspace | Delete the last byte (a keyword, digit, `.` or space). **OPEN(R6)** for a line already marked ◆. |
+| PgDn / PgUp | Next / Previous cue. Sent immediately; the line is left untouched. |
+| F1–F4 | Tabs: Live, Cue List, Patch, DMX Output |
+| ↑ ↓ ← → | Scroll the active tab |
+| Ctrl+F / Ctrl+B | Scroll a page down / up |
+| F12 | Bootload the Pi (host only). **OPEN(R2)** |
+
+Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selection is `!`. None of the three can be typed.
+
+## 2. Grammar
+
+Spaces are only meaningful **between two numbers**, where they separate them. A space anywhere else is ignored, and so is a repeated space.
+
+```ebnf
+line        = select | actions | cue_cmd | patch_cmd | delete_cmd | file_cmd ;
+
+(* channels: selection + live actions *)
+select      = "c" chanlist [ actions ] ;           (* no actions = select only *)
+actions     = action { action } [ time ] ;         (* no leading "c" = applies to the current selection *)
+action      = "a" level
+            | "i" pct " " pct " " pct [ " " pct ]  (* R G B [W], percent *)
+            | "l" deg " " deg                      (* pan tilt, degrees 0..range *)
+            | "k" pct ;                            (* focus, percent *)
+level       = pct | "f" | "o" ;                    (* At 50 / At Full / At Out *)
+chanlist    = span { "+" span } ;
+span        = int [ "t" int ] ;                    (* reversed spans are valid *)
+time        = "T" decimal ;                        (* seconds; must end the line *)
+
+(* cues *)
+cue_cmd     = "r" "q" cuenum [ time ]              (* Record Cue *)
+            | "u" "q" cuenum [ time ]              (* Update Cue, OPEN(R1) *)
+            | "g" cuenum [ time ]                  (* Goto Cue *)
+            | "m" "q" cuenum " " cuenum ;          (* Move Cue from to *)
+cuenum      = int [ "." int [ "." int ] ] ;
+
+(* patch *)
+patch_cmd   = "p" "c" chanlist " " int "a" int     (* Patch Chan <list> <type> At <address> *)
+            | "p" int typeattr { typeattr } ;      (* define/edit type <int>, OPEN(R5) *)
+typeattr    = "c" int                              (* total channel count, mandatory before use *)
+            | "a" int                              (* dimmer offset *)
+            | "i" int " " int " " int [ " " int ]  (* R G B [W] offsets *)
+            | "l" int " " int [ "R" int " " int ]  (* pan tilt offsets [pan-range tilt-range] *)
+            | "k" int                              (* focus offset *)
+            | "D" int " " int ;                    (* default: offset, raw DMX value *)
+
+delete_cmd  = "d" "c" chanlist                     (* unpatch channels *)
+            | "d" "q" cuenum
+            | "d" "p" int ;                        (* delete type *)
+
+file_cmd    = "s" int                              (* Save slot *)
+            | "S" int ;                            (* Load slot *)
+
+int         = digit { digit } ;
+decimal     = int [ "." digit { digit } ] ;
+```
+
+Examples (keys, then display):
+
+| keys | display |
+|---|---|
+| `c1t5a50` | Chan 1 Thru 5 At 50 |
+| `c1+3+7t9af` | Chan 1 + 3 + 7 Thru 9 At Full |
+| `a30T2.5` | At 30 Time 2.5 (on the selection) |
+| `c2i100 0 50l90 45` | Chan 2 Color 100 0 50 Pos 90 45 |
+| `rq1.5T3` | Record Cue 1.5 Time 3 |
+| `g2T0` | Goto Cue 2 Time 0 |
+| `mq1 2` | Move Cue 1 2 |
+| `p1c12a1i3 4 5l6 7R540 270D8 255` | Patch 1 Chan 12 At 1 Color 3 4 5 Pos 6 7 Range 540 270 Default 8 255 |
+| `pc1t4 1a101` | Patch Chan 1 Thru 4 1 At 101 |
+| `dq3` | Delete Cue 3 |
+| `s3` / `S3` | Save 3 / Load 3 |
+
+## 3. Values and ranges
+
+| item | range | storage | out of range |
+|---|---|---|---|
+| channel | 1–999 | index into `chan[1000]` | error |
+| type | 1–32 | index into `types[33]` | error |
+| DMX address | 1–512, and the fixture must fit (`addr + count - 1 ≤ 512`) | | error |
+| At / Focus | 0–100 %, Full = 100, Out = 0 | 0–255 | clamp |
+| Color R G B W | 0–100 % | 0–255 | clamp |
+| Pos pan/tilt | 0–range degrees (default range: **OPEN(R9)**) | 0–255 | clamp |
+| Default value | 0–255 raw DMX | 0–255 | clamp |
+| offsets | 1–chan count of the type | | error |
+| cue number | each part 0–999, encoded `x·10⁶ + y·10³ + z`; cue 0 is invalid | uint32 | error |
+| time | seconds, decimals allowed | ms in uint32 | |
+
+Cue numbers: `1` = 1.0.0 and `1.5` = 1.5.0. The display trims trailing `.0`.
+
+Clamping is done **on the host while typing**: the buffer is rewritten (`a150` → `a100`) and a warning tip is shown (F17). The Pi clamps as well, as a defensive measure.
+
+## 4. Semantics
+
+### Selection (F16)
+- A line starting with `Chan` sets the selection (in the order written) and keeps it.
+- A line starting with an action uses the current selection. If nothing is selected: error "no channels selected".
+- After a ◆ (completed) line, typing an action starts a new line on the current selection.
+- The selection is Pi state; the host mirrors it.
+
+### Live actions
+- Every action writes live output and marks the property **manual**.
+- Without `Time`, it snaps. With `Time t`, it fades over t seconds, and Time applies to every action on the line.
+- An action cancels any fade running on the same channel property.
+- Channels in the list that aren't patched are skipped, with a warning. So are properties a fixture lacks.
+- Color with three values on an RGBW fixture sets W to 0. A fourth value on an RGB fixture is dropped, with a warning.
+
 ### Cues
-Encoding is optional, can do only one or two digits
-Supported cue commands:
-- `Record Cue <x>.<y>.<z>`: record cue at index `<x>.<y>.<z>`, each number < 1000 so that int representation is `x*1000^2 + y*1000 + z`
-- `Goto Cue <x>.<y>.<z>`: go to cue at index `<x>.<y>.<z>`
-- `Delete Cue <x>.<y>.<z>`: delete cue at index `<x>.<y>.<z>`
-- `Move Cue <x>.<y>.<z> <new_x>.<new_y>.<new_z>`: move cue from index `<x>.<y>.<z>` to `<new_x>.<new_y>.<new_z>`
-Note currently we don't support relative cue commands so no update cue.
-### Playback control
-Supported playback control commands:
-- `Next Cue \n`: go to the next cue in the sequence
-- `Previous Cue \n`: go to the previous cue in the sequence
+- **Record Cue n [Time t]** snapshots every patched channel × every mapped property. The default time is 3 s.
+  It clears all manual flags, and n becomes the current cue. Recording onto an existing cue asks for confirmation.
+- **Update Cue n [Time t]**: **OPEN(R1)**.
+- **Goto Cue n [Time t]** fades every stored value to cue n over the cue's time, or over t if given.
+  It clears the manual flags on the properties it touches. Stored values for unpatched channels are ignored.
+- **Next / Prev** go to the adjacent cue in number order, using the time of the target cue. At either end they do nothing.
+- **Move Cue a b** renumbers a cue and keeps the list sorted. Moving onto an existing cue asks for confirmation.
+- **Delete Cue n** removes it. If n is the current cue, the current cue resets to none (E37).
+- While any manual flag is set, the current cue is shown as *modified*.
+
+### Patch
+- A type is the source of truth. A fixture stores only `{type, address}`, so editing a type takes effect live (E9).
+- `Chan <total>` must be set before a type can be patched.
+- `Patch Chan <list> <type> At <addr>` assigns addresses `addr`, `addr + count`, ... in the order the channels were written.
+  Re-patching a channel asks for confirmation. Overlapping addresses are allowed, with a warning.
+- `Delete Chan` unpatches. The channel's values stay in cues and come back if it is re-patched (E5).
+- `Delete Patch <type>`: fixtures of a deleted type are ignored in output and in the UI until the type is redefined (E16).
+- Defaults (`D`) are always output and never stored in cues.
+
+### Files
+`Save n` / `Load n` use numbered show slots (`SHOWn.PTC`). See **OPEN(R8)** for host/Pi behavior.
+
+## 5. Preview vs. execution
+
+A single parser (`engine/`, compiled for both host and Pi) runs over the byte string. It reports a state and a message:
+
+| state | meaning | host display | Enter |
+|---|---|---|---|
+| INCOMPLETE | a valid prefix | `expects: …` hint | blocked |
+| SYNTAX | an invalid token at position k | red error | blocked |
+| WARN | complete, with a semantic issue (unpatched, missing cue, will overwrite, clamped) | yellow tip | allowed |
+| OK | complete | none | allowed |
+
+- **Host (connected):** preview only. Enter sends `CMD(seq, bytes)` and locks input until the Pi's `RESULT` and the state update after it arrive, or for at most 1 s; after that, it shows a "no reply" warning.
+  - On OK, the line gets a ◆.
+  - `NEED_CONFIRM` shows the Pi's prompt. Enter resends with the confirm flag; Esc cancels.
+  - On an error, the line stays for editing.
+- **Host (offline):** Enter executes on the local engine. On reconnect, the user is asked whether to keep the Pi's show or upload the local one (F20).
+- **Pi:** re-parses and re-validates against the true state, executes, and replies `OK`, `WARN(text)`, `ERR(text)` or `NEED_CONFIRM(text)`.
+
+Confirms (**OPEN(R7)**): Record or Move onto an existing cue, re-patching a channel, Delete, Save over a slot, Load.

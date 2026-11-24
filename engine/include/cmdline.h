@@ -26,6 +26,7 @@ typedef enum
 } cl_action_t;
 
 #define CL_WAIT_TIMEOUT_MS 1000
+#define CL_FILE_TIMEOUT_MS 10000 /* Save / Load wait on the SD card */
 
 typedef struct
 {

@@ -163,9 +163,12 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` â
 - Defaults (`D`) are always output and never stored in cues.
 
 ### Files
-`Save n` / `Load n` use numbered show slots (`SHOWn.PTC`).
-- Connected: the Pi writes to or reads from its SD card, and on Save the host writes the same bytes to `shows/SHOWn.PTC`.
+`Save n` / `Load n` use numbered show slots 1â€“99 (`SHOWn.PTC`, the show in `wire.h` format).
+- Connected: the Pi writes to or reads from the root directory of its SD card's FAT32 partition. Every save is read back and compared before it reports OK. On Save, the host writes the STATE bytes the Pi sent just before its RESULT to `<repo>/shows/SHOWn.PTC`.
 - Offline: the host uses only its local `shows/`.
+- Save asks before overwriting an existing slot; Load always asks; Load of a missing slot is an error and changes nothing.
+- A loaded show keeps the engine's version counting up, so a connected host always sees the change.
+- The command line waits up to 10 s for a Save/Load reply (1 s for everything else). A save takes about 0.1 s on the Pi; the card is initialized once at boot (about 2 s).
 
 ## 5. Preview vs. execution
 

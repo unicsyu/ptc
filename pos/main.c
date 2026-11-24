@@ -3,6 +3,7 @@
  * link on the PL011 (pos/src/hostlink.c).
  *
  * Boot (P5): DMX all zero, empty show; wait for commands from the host.
+ * Save / Load use SHOWn.PTC on the SD card (pos/src/showfs.c).
  * Each loop: link RX/TX, engine tick, DMX re-render in place under the
  * running DMA (tearing accepted, P3).
  */
@@ -16,6 +17,7 @@
 #include "dmx.h"
 #include "engine.h"
 #include "hostlink.h"
+#include "showfs.h"
 
 #define DMX_BIT_RATE 250000 /* 4 us per bit */
 #define TICK_PERIOD_MS 5
@@ -35,6 +37,8 @@ void notmain(void)
     pcm_dma_start(dmx_frame_buffer, bits / 8);
 
     hostlink_init(&engine, DMX_BIT_RATE / bits);
+    if (showfs_init() == 0) /* Save / Load slots on the SD card */
+        showfs_install();
     printk("PTC ready: DMX frame %u bits\n", bits);
 
     uint32_t next_tick = 0;

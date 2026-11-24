@@ -1,0 +1,51 @@
+# Save / Load (CMD.md section 4, F21, R7, R8).
+
+> p1c2a1
+> pc1t4 1a1
+> c1t4a50
+> rq1T2
+> c2a100
+> rq2
+
+# a fresh slot saves without asking
+> s3
+= ok
+p s3
+= warn
+=~ exists
+# overwrite asks; confirmed, it saves
+> s3
+= confirm
+>! s3
+= ok
+
+# a missing slot is an error, nothing is touched
+> S7
+= error
+=~ does not exist
+? cues 2
+
+# change the show, then load: confirm first, then the saved show is back
+> pc9 1a40
+> dq2
+>! dq2
+? cues 1
+> S3
+= confirm
+? cues 1
+>! S3
+= ok
+? cues 2
+? unpatched 9
+? chan 1 at 128
+? cue 2 exists
+# the version keeps counting up across a load, so mirrors see the change
+? version> 10
+? roundtrip
+
+# slot range
+p s0
+= syntax
+p s100
+= syntax
+=~ 1-99

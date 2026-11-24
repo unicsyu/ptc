@@ -1263,9 +1263,9 @@ static void do_load(ctx_t *x)
         return;
     }
     engine_reset(&check);
-    uint32_t now = e->now_ms;
+    uint32_t version = e->version; /* keep counting up, so mirrors notice the change */
     engine_deserialize(e, buf, len);
-    e->now_ms = now;
+    e->version = version;
     kfree(buf);
 }
 

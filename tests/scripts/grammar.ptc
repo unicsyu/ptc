@@ -109,8 +109,7 @@ p dq1
 p s
 = incomplete
 p s3
-= error
-=~ not available
+= ok
 
 # unknown
 p x

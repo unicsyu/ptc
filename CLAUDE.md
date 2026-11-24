@@ -63,7 +63,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 
 **GUI (`gui/`)**: platform-independent software renderer drawing a 1280×720 logical framebuffer (`gui_config.h`) through the platform-provided `render_put_pixel(x, y, rgb)`. `gui_render(gui_t*, engine, cmdline)` draws the tab strip, status bar, the active tab and the command area (layout in `CMD.md` §6). `gui_key()` takes the keys `cmdline_key()` returns as `CLA_KEY` (tabs, scrolling, F10) and returns 0 for keys the platform owns (F12). The platform fills `gui_t.link` (link state, Pi uptime, DMX rate). `gui_draw_string` understands ANSI SGR color codes (`GUI_SGR("91")`); font glyph 0x7F is the ◆ (`GUI_GLYPH_DIAMOND`).
 
-**Host (`host/`)**: `xfb.c` is the X11 console: XShm framebuffer at an integer scale (`--scale N` / `$PTC_SCALE`), ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes → `cmdline_key()` → `gui_key()`. Connected, its engine is a mirror of the Pi and lines go over the link; offline, lines run locally and a reconnect after offline changes asks Enter (Pi's show) / F8 (upload). `--keys` plays a key script and `{shot name}` dumps the framebuffer: use it to test the real app without typing into a window (the window manager here may refuse focus to xdotool). `ptclink.c` is the Linux transport (tty via `pi --list`, raw 1152000 baud, F12 boot child with stdin=/dev/null, pings, Pi logs to stdout and `pi.log`). `ptcctl.c` is a CLI on the same transport for scripting the real Pi (`host/ptcctl.host.elf --boot --yes 'pc1 1a1' '?dmx 1 8'`). `lib/include/errno.h` shadows libc's on the shared include path, so host code that needs `errno` includes `/usr/include/errno.h` explicitly.
+**Host (`host/`)**: `xfb.c` is the X11 console: XShm framebuffer at an integer scale (`--scale N` / `$PTC_SCALE`), ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes → `cmdline_key()` → `gui_key()`. Connected, its engine is a mirror of the Pi and lines go over the link; offline, lines run locally and a reconnect after offline changes asks Enter (Pi's show) / F8 (upload). `--keys` plays a key script and `{shot name}` dumps the framebuffer: use it to test the real app without typing into a window (the window manager here may refuse focus to xdotool). `showdir.c` holds the local show slots. `ptclink.c` is the Linux transport (tty via `pi --list`, raw 1152000 baud, F12 boot child with stdin=/dev/null, pings, Pi logs to stdout and `pi.log`). `ptcctl.c` is a CLI on the same transport for scripting the real Pi (`host/ptcctl.host.elf --boot --yes 'pc1 1a1' '?dmx 1 8'`). `lib/include/errno.h` shadows libc's on the shared include path, so host code that needs `errno` includes `/usr/include/errno.h` explicitly.
 
 **Pi (`pos/`)**: `notmain()` in `main.c` boots with DMX all zero and an empty show, starts the host link, then loops: `hostlink_poll()`, and every 5 ms `engine_tick(e, timer_get_msec())` + `dmx_render_frame()` into the buffer the DMA keeps reading (tearing accepted). DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s; `pcm_dma_start()` loops a DMA control block (channel 0) over `dmx_frame_buffer`. `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). `pos/src/hostlink.c` glues `link.c` to the PL011 and redirects `printk` (`printk_hook` in `cstr.c`) into LOG frames. The Pi build does not render the GUI yet (`render_put_pixel` is a stub). Test binaries: `enginetest.c` (show programmed through command strings), `findchan.c` (raw slot walker), `uarttest.c` + `tools/uarttest.py` (PL011 echo/burst check).
 
@@ -74,7 +74,14 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `lib/src/irq.S` + `irq_c.c` are a minimal IRQ layer: vectors copied to 0x0, IRQ stack at 0x9000000, `irq_attach(n, fn)`.
 - `start.S` zeroes `.bss` (`__bss_start__`/`__bss_end__` from `memmap.ld`); before that, statics were whatever RAM held.
 
-Hardware test loop: `pi --reboot <bin> < /dev/null` power-cycles the Pi, loads, and exits; then talk to `/dev/ttyUSB0` at 1152000 (`tools/uarttest.py`, `ptcctl`).
+**Show files:**
+- Pi: `pos/src/showfs.c` keeps slot n as `SHOWn.PTC` in the SD card's FAT32 root directory, on top of `lib/src/emmc.c` + `pifat.c`. `fat32_init` accepts partition types 0x0B and 0x0C. Saving is unlink + create, the same path as the bootloader's "Load to eMMC", followed by a read-back compare.
+- Host: `host/showdir.c` keeps slots in `<repo>/shows/`.
+- Both plug into `cmd_io`. `tests/ptcscript.c` installs in-memory slots, and `scripts/files.ptc` covers the semantics.
+- `pos/sdtest.c` is a read-only SD probe that lists the root directory.
+- The Pi lib has no `memcmp`.
+
+Hardware test loop: `pi --reboot <bin> < /dev/null` power-cycles the Pi, loads, and exits; then talk to `/dev/ttyUSB0` at 1152000 (`tools/uarttest.py`, `tools/readtty.py SECONDS` for raw mini-UART output, `ptcctl`).
 
 ## Hardware
 

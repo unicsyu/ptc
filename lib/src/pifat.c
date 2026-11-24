@@ -281,7 +281,7 @@ fat_meta_t *fat32_init()
     }
     for (int pt = 0; pt < 4; pt++)
     {
-        if (t->part[pt].type == 0x0B)
+        if (t->part[pt].type == 0x0B || t->part[pt].type == 0x0C) /* FAT32 CHS / LBA: same on-disk format */
         {
             if (DEBUG_ALLOW_PRINT_FAT)
                 printk("Part %d is CHS, starting: %x LBA, length: %x sectors\n", pt, t->part[pt].lba_first, t->part[pt].sectors);

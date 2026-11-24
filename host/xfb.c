@@ -30,6 +30,7 @@
 #include "gui_engine.h"
 #include "wire.h"
 #include "ptclink.h"
+#include "showdir.h"
 /* Window scale (H4): --scale N or $PTC_SCALE; by default the largest of 1..2
  * that fits the screen. */
 static int fb_scale = 2;
@@ -65,6 +66,9 @@ static uint32_t live_version, last_state_req_ms;
 static int have_live;
 static uint8_t *held_state; /* the Pi's show, waiting for the reconcile answer */
 static uint32_t held_len;
+static uint8_t *last_state; /* the Pi's latest STATE bytes: a connected Save keeps a copy (R8) */
+static uint32_t last_state_len;
+static char sent_line[CMD_MAX_LINE];
 
 static const char reconcile_text[] =
     "Pi connected, and this computer has offline changes\n"
@@ -82,6 +86,10 @@ static void apply_state(const uint8_t *buf, uint32_t len)
 static void on_state(link_host_t *lh, uint32_t version, const uint8_t *buf, uint32_t len)
 {
     (void)lh, (void)version;
+    free(last_state);
+    last_state = malloc(len);
+    memcpy(last_state, buf, len);
+    last_state_len = len;
     if (!synced && local_dirty)
     {
         /* F20 (c): ask before replacing offline work */
@@ -102,6 +110,18 @@ static void on_result(link_host_t *lh, uint8_t seq, cmd_status_t st, uint32_t ve
     if ((int)seq == line_seq)
     {
         line_seq = -1;
+        char note[CMD_MSG_LEN];
+        if (sent_line[0] == TOK_SAVE && (st == CR_OK || st == CR_WARN) && last_state)
+        {
+            /* R8: the STATE that preceded this RESULT is what the Pi just saved */
+            uint32_t slot = (uint32_t)atoi(sent_line + 1);
+            int ok = showdir_save(slot, last_state, last_state_len) == 0;
+            snprintf(note, sizeof(note), "saved show %u on the Pi%s", slot,
+                     ok ? " and in shows/" : "; local copy FAILED");
+            if (!ok)
+                st = CR_WARN;
+            msg = msg[0] ? msg : note;
+        }
         cmdline_reply(&cmdline, &engine, st, msg);
     }
     else if ((int)seq == imm_seq)
@@ -205,6 +225,8 @@ int main(int argc, char **argv)
     char log_path[1100];
     snprintf(log_path, sizeof(log_path), "%s/pi.log", repo);
     ptclink_init(&pl, (link_host_cb_t){on_result, on_state, on_live, 0, 0}, 0, log_path);
+    showdir_init(repo);
+    showdir_install(); /* offline Save / Load, and the connected preview's "exists" check */
     ptclink_connect(&pl);
 
     Display *dpy = XOpenDisplay(NULL);
@@ -391,6 +413,7 @@ static void execute(const char *line, uint32_t flags, int immediate)
     {
         uint8_t lf = (flags & CMD_CONFIRMED ? LINK_CMD_CONFIRMED : 0) | (immediate ? LINK_CMD_IMMEDIATE : 0);
         int seq = linkhost_cmd(&pl.lh, line, lf);
+        snprintf(sent_line, sizeof(sent_line), "%s", immediate ? "" : line);
         if (immediate)
             imm_seq = seq;
         else

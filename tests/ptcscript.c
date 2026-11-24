@@ -22,6 +22,8 @@
  *   ? current N       current cue (0 = none)
  *   ? sel C...        exact selection, in order (empty = none)
  *   ? roundtrip       serialize -> deserialize -> serialize gives identical bytes
+ *   ? version> N      engine version is above N
+ * Save / Load use in-memory slots, cleared per file.
  *   ~ MS              advance the clock by MS and tick
  *   reset             fresh engine
  */
@@ -34,6 +36,43 @@
 #include "wire.h"
 
 static show_engine_t eng;
+
+/* In-memory show slots for Save / Load (cmd_io). */
+#define SLOTS 100
+static uint8_t *slot_buf[SLOTS];
+static uint32_t slot_len[SLOTS];
+
+static int mem_exists(uint32_t slot) { return slot < SLOTS && slot_buf[slot]; }
+
+static int mem_save(uint32_t slot, const uint8_t *buf, uint32_t len)
+{
+    if (slot >= SLOTS)
+        return -1;
+    free(slot_buf[slot]);
+    slot_buf[slot] = malloc(len);
+    memcpy(slot_buf[slot], buf, len);
+    slot_len[slot] = len;
+    return 0;
+}
+
+static int mem_load(uint32_t slot, uint8_t **buf, uint32_t *len)
+{
+    if (!mem_exists(slot))
+        return -1;
+    *buf = malloc(slot_len[slot]);
+    memcpy(*buf, slot_buf[slot], slot_len[slot]);
+    *len = slot_len[slot];
+    return 0;
+}
+
+static void slots_clear(void)
+{
+    for (int i = 0; i < SLOTS; i++)
+    {
+        free(slot_buf[i]);
+        slot_buf[i] = 0;
+    }
+}
 static cmd_result_t last;
 static uint32_t clock_ms = 1000;
 static int failures, checks;
@@ -192,6 +231,12 @@ static void check(char *arg)
             printf("\n");
         }
     }
+    else if (!strcmp(what, "version>"))
+    {
+        unsigned v = atoi(rest);
+        if (eng.version <= v)
+            FAIL("version %u, want > %u", eng.version, v);
+    }
     else if (!strcmp(what, "roundtrip"))
     {
         int len = engine_serialize(&eng, 0, 0);
@@ -228,6 +273,7 @@ static void run_file(const char *path)
     cur_file = path;
     cur_line = 0;
     engine_reset(&eng);
+    slots_clear();
     clock_ms = 1000;
     engine_tick(&eng, clock_ms);
     memset(&last, 0, sizeof(last));
@@ -291,6 +337,9 @@ static void run_file(const char *path)
 int main(int argc, char **argv)
 {
     engine_init(&eng);
+    cmd_io.slot_exists = mem_exists;
+    cmd_io.save = mem_save;
+    cmd_io.load = mem_load;
     for (int i = 1; i < argc; i++)
     {
         int before = failures;
@@ -299,6 +348,7 @@ int main(int argc, char **argv)
     }
     printf("%d checks, %d failed\n", checks, failures);
     engine_reset(&eng);
+    slots_clear();
     return failures ? 1 : 0;
 }
 

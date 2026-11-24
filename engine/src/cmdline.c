@@ -160,7 +160,8 @@ void cmdline_immediate_reply(cmdline_t *cl, cmd_status_t status, const char *msg
 
 void cmdline_poll(cmdline_t *cl, uint32_t now_ms)
 {
-    if (cl->state == CL_WAIT && now_ms - cl->wait_since_ms > CL_WAIT_TIMEOUT_MS)
+    uint32_t limit = (cl->buf[0] == TOK_SAVE || cl->buf[0] == TOK_LOAD) ? CL_FILE_TIMEOUT_MS : CL_WAIT_TIMEOUT_MS;
+    if (cl->state == CL_WAIT && now_ms - cl->wait_since_ms > limit)
     {
         cl->state = CL_EDIT;
         set_reply(cl, CR_ERROR, "no reply from Pi");

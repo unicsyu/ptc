@@ -3,11 +3,12 @@
 # Without the console (it must be closed):   host/ptcctl.host.elf --yes --file setups/movers.cmd
 
 # Type 2: big mover, 19 ch. Pan 1, tilt 2, dimmer 8, zoom 13 as Focus,
-# strobe (7) held open. Wheel on 9: open white only at DMX 0; the other 15
-# positions spread evenly over 1-127 (~8.5 each), middle of each, in wheel
-# order (the two repeat whites left out); >= 128 is auto rotation.
+# strobe (7) held open. Wheel on 9, measured: one color per 8 DMX below 128,
+# clean for 4 values (8k..8k+3), then a split while the wheel turns. Red is
+# clean at 8-11. Each entry is 8k+2; open white is 0. The two repeat whites
+# (74, 122) are left out; >= 128 is auto rotation.
 p2c19a8l1 2k13D7 255
-p2w9 0 100 100 100+5 100 0 0+14 100 50 0+22 100 90 0+31 0 100 0+39 0 0 100+48 100 30 70+56 40 0 80+65 0 100 100+82 100 75 45+90 60 100 20+99 100 75 80+107 75 85 100+116 80 100 95
+p2w9 0 100 100 100+10 100 0 0+18 100 50 0+26 100 90 0+34 0 100 0+42 0 0 100+50 100 30 70+58 40 0 80+66 0 100 100+82 100 75 45+90 60 100 20+98 100 75 80+106 75 85 100+114 80 100 95
 
 # Type 3: small mover, 11-channel mode (manual). Pan 1, tilt 3, dimmer 8,
 # gobo (6) open, strobe (7) 0 = no strobe. Wheel on 5, manual ranges:

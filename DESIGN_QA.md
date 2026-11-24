@@ -777,7 +777,7 @@ Small leftovers from round 2. The full grammar draft is now in `CMD.md`; review 
 
 Suggested: (c).
 
-**A:**
+**A:** c
 
 **R2. Boot command and tty (F2/F3).** The plan:
 - Env var `PTC_BOOT_CMD` overrides the whole boot command. The default is `pi <repo>/main.bin`.
@@ -788,7 +788,7 @@ Questions:
 - Is that right?
 - Which hotkey boots? Suggested: F12.
 
-**A:**
+**A:** yes, f12 good
 
 **R3. PL011 switch (F1 = c).** The plan: the Pi boots on the mini UART (bootloader), then a small init sequence:
 1. flush the mini UART;
@@ -799,19 +799,19 @@ Questions:
 
 So the same adapter and same baud work, and the host needs no change. Correct? Anything printed before the switch is drained and ignored by the host.
 
-**A:**
+**A:** sounds good!
 
 **R4. What clears the selection (F16, "EOS way").** I believe EOS keeps the selection after Record, Goto and plain channel commands. Only a new channel selection, or Clear on an empty line, deselects. So: Esc on a non-empty line clears the line; Esc on an empty line clears the selection (sent to the Pi). Patch commands don't touch the selection. Correct?
 
-**A:**
+**A:** yes, correct
 
 **R5. Several type attributes on one line (F11).** `Patch 1 Chan 12 At 1 Color 3 4 5 Pos 6 7 R 540 270 D 8 255`: allowed? (The grammar allows it.)
 
-**A:**
+**A:** yes, allowed
 
 **R6. Line after OK (F19).** After the Pi replies OK, the line stays, ending in a ◆ (the EOS-style "command executed" diamond). The next typed key starts a fresh line. If that key is an action (At, Color, ...), the new line applies to the selection (`At 50` → `Chan <sel> At 50`, as in EOS). Backspace on a ◆ line: clear it, or reopen it for editing? Suggested: clear.
 
-**A:**
+**A:** clear
 
 **R7. Confirms, full list.** Pi asks before:
 - Record onto an existing cue;
@@ -823,12 +823,12 @@ So the same adapter and same baud work, and the host needs no change. Correct? A
 
 Add or remove any?
 
-**A:**
+**A:** yes! this should work!
 
 **R8. Save while connected (F21).** `Save 3` while connected: the Pi writes `SHOW3.PTC` to SD, and the host writes the same bytes to a local `shows/SHOW3.PTC`. Offline: the host writes only locally. `Load 3` while connected loads from the Pi's SD; offline, it loads locally. OK?
 
-**A:**
+**A:** yes, that's correct
 
 **R9. Pos range default.** If a type has Pos but no `R`, default to 540 × 270 degrees, or require R?
 
-**A:**
+**A:** default to 540 × 270 degrees

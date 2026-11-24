@@ -1,7 +1,7 @@
 # PTC command line
 
 Spec for the console command line. Design decisions and their reasoning are recorded in `DESIGN_QA.md`
-(question IDs like E9, G6, F16 refer to it). Items marked **OPEN(Rn)** wait on round-3 answers there.
+(question IDs like E9, G6, F16 refer to it). All open questions were resolved in round 3.
 
 The model is absolute cues, live output (no blind), and EOS-style syntax.
 
@@ -32,13 +32,13 @@ These keys never enter the buffer.
 | key | effect |
 |---|---|
 | Enter | Submit the line (see §5). If the line is waiting for a confirm, Enter confirms. |
-| Esc | Clear the line. On an empty line, clear the selection (sends a clear-selection command). If waiting for a confirm, Esc cancels. **OPEN(R4)** |
-| Backspace | Delete the last byte (a keyword, digit, `.` or space). **OPEN(R6)** for a line already marked ◆. |
+| Esc | Clear the line. On an empty line, clear the selection (sends a clear-selection command). If waiting for a confirm, Esc cancels. |
+| Backspace | Delete the last byte (a keyword, digit, `.` or space). On a line already marked ◆, clear it. |
 | PgDn / PgUp | Next / Previous cue. Sent immediately; the line is left untouched. |
 | F1–F4 | Tabs: Live, Cue List, Patch, DMX Output |
 | ↑ ↓ ← → | Scroll the active tab |
 | Ctrl+F / Ctrl+B | Scroll a page down / up |
-| F12 | Bootload the Pi (host only). **OPEN(R2)** |
+| F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi <repo>/main.bin`) with stdin = `/dev/null`, and reads the tty from its output. |
 
 Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selection is `!`. None of the three can be typed.
 
@@ -63,14 +63,14 @@ time        = "T" decimal ;                        (* seconds; must end the line
 
 (* cues *)
 cue_cmd     = "r" "q" cuenum [ time ]              (* Record Cue *)
-            | "u" "q" cuenum [ time ]              (* Update Cue, OPEN(R1) *)
+            | "u" "q" cuenum [ time ]              (* Update Cue *)
             | "g" cuenum [ time ]                  (* Goto Cue *)
             | "m" "q" cuenum " " cuenum ;          (* Move Cue from to *)
 cuenum      = int [ "." int [ "." int ] ] ;
 
 (* patch *)
 patch_cmd   = "p" "c" chanlist " " int "a" int     (* Patch Chan <list> <type> At <address> *)
-            | "p" int typeattr { typeattr } ;      (* define/edit type <int>, OPEN(R5) *)
+            | "p" int typeattr { typeattr } ;      (* define/edit type <int>; several attributes per line *)
 typeattr    = "c" int                              (* total channel count, mandatory before use *)
             | "a" int                              (* dimmer offset *)
             | "i" int " " int " " int [ " " int ]  (* R G B [W] offsets *)
@@ -114,7 +114,7 @@ Examples (keys, then display):
 | DMX address | 1–512, and the fixture must fit (`addr + count - 1 ≤ 512`) | | error |
 | At / Focus | 0–100 %, Full = 100, Out = 0 | 0–255 | clamp |
 | Color R G B W | 0–100 % | 0–255 | clamp |
-| Pos pan/tilt | 0–range degrees (default range: **OPEN(R9)**) | 0–255 | clamp |
+| Pos pan/tilt | 0–range degrees (default range 540 × 270) | 0–255 | clamp |
 | Default value | 0–255 raw DMX | 0–255 | clamp |
 | offsets | 1–chan count of the type | | error |
 | cue number | each part 0–999, encoded `x·10⁶ + y·10³ + z`; cue 0 is invalid | uint32 | error |
@@ -142,7 +142,8 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` �
 ### Cues
 - **Record Cue n [Time t]** snapshots every patched channel × every mapped property. The default time is 3 s.
   It clears all manual flags, and n becomes the current cue. Recording onto an existing cue asks for confirmation.
-- **Update Cue n [Time t]**: **OPEN(R1)**.
+- **Update Cue n** re-snapshots the live state into an existing cue (no confirm) and keeps its time. **Update Cue n Time t** changes only the time.
+  Both fail if cue n doesn't exist.
 - **Goto Cue n [Time t]** fades every stored value to cue n over the cue's time, or over t if given.
   It clears the manual flags on the properties it touches. Stored values for unpatched channels are ignored.
 - **Next / Prev** go to the adjacent cue in number order, using the time of the target cue. At either end they do nothing.
@@ -160,7 +161,9 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` �
 - Defaults (`D`) are always output and never stored in cues.
 
 ### Files
-`Save n` / `Load n` use numbered show slots (`SHOWn.PTC`). See **OPEN(R8)** for host/Pi behavior.
+`Save n` / `Load n` use numbered show slots (`SHOWn.PTC`).
+- Connected: the Pi writes to or reads from its SD card, and on Save the host writes the same bytes to `shows/SHOWn.PTC`.
+- Offline: the host uses only its local `shows/`.
 
 ## 5. Preview vs. execution
 
@@ -180,4 +183,4 @@ A single parser (`engine/`, compiled for both host and Pi) runs over the byte st
 - **Host (offline):** Enter executes on the local engine. On reconnect, the user is asked whether to keep the Pi's show or upload the local one (F20).
 - **Pi:** re-parses and re-validates against the true state, executes, and replies `OK`, `WARN(text)`, `ERR(text)` or `NEED_CONFIRM(text)`.
 
-Confirms (**OPEN(R7)**): Record or Move onto an existing cue, re-patching a channel, Delete, Save over a slot, Load.
+Confirms: Record or Move onto an existing cue, re-patching a channel, Delete (cue, chan or type), Save over an existing slot, Load.

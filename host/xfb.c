@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "../gui/include/gui_config.h"
+#include "../engine/include/engine.h"
 #define HOST_FB_SCALE 2
 #define HOST_FB_W (RAW_FB_W * HOST_FB_SCALE)
 #define HOST_FB_H (RAW_FB_H * HOST_FB_SCALE)
@@ -21,11 +22,17 @@
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame);
 static void app_key(unsigned long keysym, int down);
 
+// Host-side dataflow: keys -> host side state machine update, based on current engine state -> enter sends the full command -> pos side update, local cmd cache clear
+// Client-side dataflow: engine state start (magic sequence) -> full serialized engine state -> (magic sequence)
+
 uint32_t *gui_fb;
 int pitch_px;
 
+show_engine_t engine; // current engine state
+
 int main(void)
 {
+    init_show_engine(&engine);
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy)
     {
@@ -147,14 +154,19 @@ void render_put_pixel(int x, int y, uint32_t color)
 // ---- demo stubs: replace with your ported code ----
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame)
 {
-    printf("frame %lu, width=%d height=%d pitch=%d\n", frame, w, h, pitch_px);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            render_put_pixel(x, y, ((x + frame) & 0xff) << 16 | (y & 0xff) << 8 | 0x40);
-    gui_draw_char('A', 10, 10, 0x00ff00);
+    // printf("frame %lu, width=%d height=%d pitch=%d\n", frame, w, h, pitch_px);
+    // for (int y = 0; y < h; y++)
+    //     for (int x = 0; x < w; x++)
+    //         render_put_pixel(x, y, ((x + frame) & 0xff) << 16 | (y & 0xff) << 8 | 0x40);
+    // gui_draw_char('A', 10, 10, 0x00ff00);
+
+    // should do: render engine state if connected, or show message of disconnected
+    gui_render_engine_state(&engine);
 }
 
 static void app_key(unsigned long keysym, int down)
 {
     printf("key %s: %lu\n", down ? "down" : "up", keysym);
+    if (down)
+        engine_cmdline_key(&engine, keysym, 0);
 }

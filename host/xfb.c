@@ -19,9 +19,11 @@
 #include "cmdline.h"
 #include "keys.h"
 #include "gui_engine.h"
-#define HOST_FB_SCALE 2
-#define HOST_FB_W (RAW_FB_W * HOST_FB_SCALE)
-#define HOST_FB_H (RAW_FB_H * HOST_FB_SCALE)
+/* Window scale (H4): --scale N or $PTC_SCALE; by default the largest of 1..2
+ * that fits the screen. */
+static int fb_scale = 2;
+#define HOST_FB_W (RAW_FB_W * fb_scale)
+#define HOST_FB_H (RAW_FB_H * fb_scale)
 
 // ---- your ported program's entry points ----
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame);
@@ -35,6 +37,7 @@ int pitch_px;
 
 show_engine_t engine; // offline: the show; connected (later): mirror of the Pi
 cmdline_t cmdline;
+gui_t gui;
 
 static uint32_t host_now_ms(void)
 {
@@ -43,10 +46,29 @@ static uint32_t host_now_ms(void)
     return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
 }
 
-int main(void)
+static int parse_scale(const char *s)
 {
+    int v = s ? atoi(s) : 0;
+    return v >= 1 && v <= 8 ? v : 0;
+}
+
+int main(int argc, char **argv)
+{
+    int want_scale = parse_scale(getenv("PTC_SCALE"));
+    for (int i = 1; i < argc; i++)
+    {
+        if (!strcmp(argv[i], "--scale") && i + 1 < argc)
+            want_scale = parse_scale(argv[++i]);
+        else
+        {
+            fprintf(stderr, "usage: %s [--scale N]   (or PTC_SCALE=N)\n", argv[0]);
+            return 2;
+        }
+    }
+
     engine_init(&engine);
     cmdline_init(&cmdline);
+    gui_init(&gui);
     engine_tick(&engine, host_now_ms());
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy)
@@ -55,13 +77,19 @@ int main(void)
         return 1;
     }
     int scr = DefaultScreen(dpy);
+    if (want_scale)
+        fb_scale = want_scale;
+    else
+        for (fb_scale = 2; fb_scale > 1; fb_scale--)
+            if (RAW_FB_W * fb_scale <= DisplayWidth(dpy, scr) && RAW_FB_H * fb_scale <= DisplayHeight(dpy, scr))
+                break;
     Visual *vis = DefaultVisual(dpy, scr);
     int depth = DefaultDepth(dpy, scr);
 
     Window win = XCreateSimpleWindow(dpy, RootWindow(dpy, scr), 0, 0,
                                      HOST_FB_W, HOST_FB_H, 0,
                                      BlackPixel(dpy, scr), BlackPixel(dpy, scr));
-    XStoreName(dpy, win, "fb");
+    XStoreName(dpy, win, "PTC");
 
     // pin the size so the WM can't resize out from under a fixed-res buffer
     XSizeHints *sh = XAllocSizeHints();
@@ -159,15 +187,22 @@ int main(void)
 
 void render_put_pixel(int x, int y, uint32_t color)
 {
-    for (int dy = y * HOST_FB_SCALE; dy < (y + 1) * HOST_FB_SCALE; dy++)
-        for (int dx = x * HOST_FB_SCALE; dx < (x + 1) * HOST_FB_SCALE; dx++)
+    if ((unsigned)x >= RAW_FB_W || (unsigned)y >= RAW_FB_H)
+        return;
+    if (fb_scale == 1)
+    {
+        gui_fb[y * pitch_px + x] = color;
+        return;
+    }
+    for (int dy = y * fb_scale; dy < (y + 1) * fb_scale; dy++)
+        for (int dx = x * fb_scale; dx < (x + 1) * fb_scale; dx++)
             gui_fb[dy * pitch_px + dx] = color;
 }
 
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame)
 {
     (void)fb, (void)w, (void)h, (void)pitch_px, (void)frame;
-    gui_render_engine_state(&engine, &cmdline);
+    gui_render(&gui, &engine, &cmdline);
 }
 
 /* X11 key event -> keys.h code, or -1 to ignore. */
@@ -237,7 +272,8 @@ static void app_key(XKeyEvent *ev)
         execute_local(out, 0, 1);
         break;
     case CLA_KEY:
-        /* tabs, scrolling and boot arrive with the UI and UART steps */
+        if (!gui_key(&gui, key) && key == KEY_F(12))
+            cmdline_immediate_reply(&cmdline, CR_WARN, "F12 boot: not wired up yet (UART step)");
         break;
     default:
         break;

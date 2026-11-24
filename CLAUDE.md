@@ -28,6 +28,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 
 - `tests/ptcscript.c` runs `.ptc` scripts: lines of raw token keys (`> c1t5a50`), status asserts (`= warn`, `=~ text`), state asserts (`? dmx 101 128`, `? chan 1 at 128`, `? sel 5 4 3`), and clock steps (`~ 1500`). The full syntax is in the file's header comment. Add a test by adding a `.ptc` file to `tests/scripts/`.
 - `tests/serialization.c` is a field-by-field check of the wire format.
+- `tests/guishot.c` drives the UI headless from a script (`scripts/demo.shot`: keys, clock steps, link state) and writes PPM screenshots to `tests/shots/` (`make -C tests shots`; view with `convert x.ppm x.png`). Use it to check UI changes without a display.
 - New test binaries need a stub `render_put_pixel()`, because the GUI objects get linked in.
 
 ## Build system details that bite
@@ -58,9 +59,9 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `wire.c`: explicit little-endian serialization with bounds checks, used for save files and full-state sync.
 - `sb.c`: a bounded string builder. The Pi's `printf` only knows `%d %u %x %c %s %p`, with no width or precision, so formatting goes through this.
 
-**GUI (`gui/`)**: platform-independent software renderer drawing a 1280×720 logical framebuffer (`gui_config.h`) through the platform-provided `render_put_pixel(x, y, rgb)`. `gui_render_engine_state()` draws the cue list, DMX values and command line from a `show_engine_t`.
+**GUI (`gui/`)**: platform-independent software renderer drawing a 1280×720 logical framebuffer (`gui_config.h`) through the platform-provided `render_put_pixel(x, y, rgb)`. `gui_render(gui_t*, engine, cmdline)` draws the tab strip, status bar, the active tab and the command area (layout in `CMD.md` §6). `gui_key()` takes the keys `cmdline_key()` returns as `CLA_KEY` (tabs, scrolling, F10) and returns 0 for keys the platform owns (F12). The platform fills `gui_t.link` (link state, Pi uptime, DMX rate). `gui_draw_string` understands ANSI SGR color codes (`GUI_SGR("91")`); font glyph 0x7F is the ◆ (`GUI_GLYPH_DIAMOND`).
 
-**Host (`host/xfb.c`)**: X11 window with an XShm framebuffer at 2× scale and a ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes and feeds them to `cmdline_key()`. There is no UART link yet, so commands run on the local engine (offline mode).
+**Host (`host/xfb.c`)**: X11 window with an XShm framebuffer at an integer scale (`--scale N` / `$PTC_SCALE`, default 2 if it fits the screen) and a ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes and feeds them to `cmdline_key()`, then to `gui_key()`. There is no UART link yet, so commands run on the local engine (offline mode).
 
 **Pi (`pos/`)**: `notmain()` in `main.c`. DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s (4 µs per bit). `dmx_render_frame()` bit-packs a 513-slot frame (break, mark-after-break, 8N2 slots) into `dmx_frame_buffer` with a per-32-bit-word byte swap. `pcm_dma_start()` loops a DMA control block over that buffer forever. The main loop calls `engine_tick(e, timer_get_msec())` and re-renders into the same buffer while DMA keeps reading it (tearing is accepted). `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). The Pi build does not render the GUI yet (`render_put_pixel` is a stub). `pos/enginetest.c` programs a show entirely through command strings, as an on-hardware end-to-end test. `lib/` has fb, USB HID, EMMC/FAT and UART drivers available.
 

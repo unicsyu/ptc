@@ -1,10 +1,57 @@
 #ifndef GUI_ENGINE_H
 #define GUI_ENGINE_H
+/*
+ * The console UI (CMD.md section 6): a tab strip, a status bar, the tab
+ * content and the command area, drawn from a show_engine_t and a cmdline_t.
+ * Platform independent; the platform feeds it the keys that cmdline_key()
+ * returns as CLA_KEY and fills in the link status.
+ */
 #include <stdint.h>
 #include "engine.h"
 #include "cmdline.h"
 #include "gui_renderers.h"
-/* Minimal state view. The full EOS-style tabs (Live / Cue List / Patch /
- * DMX Output) replace this in the UI step. */
-void gui_render_engine_state(show_engine_t *engine, cmdline_t *cl);
+
+typedef enum
+{
+    TAB_LIVE,
+    TAB_CUES,
+    TAB_PATCH,
+    TAB_DMX,
+    TAB_COUNT
+} gui_tab_t;
+
+typedef enum
+{
+    LINK_OFFLINE,   /* no Pi: commands run on the local engine (F20) */
+    LINK_BOOTING,   /* F12 pressed, bootloader running */
+    LINK_SYNCING,   /* connected, waiting for the first full state */
+    LINK_ONLINE,
+} gui_link_state_t;
+
+typedef struct
+{
+    gui_link_state_t state;
+    uint32_t pi_uptime_ms; /* 0 = unknown */
+    uint32_t dmx_hz;       /* 0 = unknown */
+    const char *detail;    /* e.g. the tty name; may be NULL */
+} gui_link_t;
+
+typedef struct
+{
+    gui_tab_t tab;
+    uint8_t patch_types;  /* Patch tab sub-view: 0 = channels, 1 = types */
+    uint8_t debug_keys;   /* F10: show the raw key bytes under the command line */
+    int32_t scroll[TAB_COUNT + 1]; /* first visible row; [TAB_COUNT] = patch types */
+    int32_t page_rows;    /* rows visible in the current tab at the last render */
+    gui_link_t link;
+} gui_t;
+
+void gui_init(gui_t *g);
+
+/* Handle a non-command-line key (tabs, scrolling, debug toggle).
+ * Returns 1 if used, 0 if the platform should handle it (e.g. F12). */
+int gui_key(gui_t *g, int key);
+
+void gui_render(gui_t *g, show_engine_t *e, cmdline_t *cl);
+
 #endif

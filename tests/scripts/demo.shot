@@ -1,0 +1,54 @@
+# UI walkthrough for guishot: the bench rig plus 20 RGBW pars.
+> p1c8a8l1 3D5 0D6 10D7 0
+> p2c19a8l1 2k13D7 255
+> p3c5a1i2 3 4 5
+> pc1 1a1
+> pc2 1a12
+> pc3 2a30
+> pc11t30 3a101
+> c1t3af
+> c11t30a60i100 40 0
+> rq1T0
+> c1l540 212
+> c2l0 212
+> c3l127 212k80
+> c11t20i0 30 100 20
+> rq2T6
+> c11t30ao
+> rq3T4
+> g1
+shot 01-live-cue1
+# GO into cue 2 and catch it mid fade; a manual tweak on 21-30
+key PGDN
+~ 3000
+type c21t30a100
+key ENTER
+shot 02-live-fading
+# selection and a line in progress
+type c5t8a
+shot 03-live-typing
+key ESC
+key F2
+shot 04-cues
+key F3
+shot 05-patch-channels
+key F3
+shot 06-patch-types
+key F4
+shot 07-dmx
+# confirm flow: record over an existing cue
+key F1
+type rq2
+key ENTER
+shot 08-confirm
+key ENTER
+shot 09-done
+# an error, out-of-range clamp, and the online look
+type c1a150
+shot 10-clamp
+key ESC
+type c900a50
+key ENTER
+key F10
+link online 754000 44
+shot 11-online-error

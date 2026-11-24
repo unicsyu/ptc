@@ -35,9 +35,11 @@ These keys never enter the buffer.
 | Esc | Clear the line. On an empty line, clear the selection (sends a clear-selection command). If waiting for a confirm, Esc cancels. |
 | Backspace | Delete the last byte (a keyword, digit, `.` or space). On a line already marked ◆, clear it. |
 | PgDn / PgUp | Next / Previous cue. Sent immediately; the line is left untouched. |
-| F1–F4 | Tabs: Live, Cue List, Patch, DMX Output |
-| ↑ ↓ ← → | Scroll the active tab |
+| F1–F4 | Tabs: Live, Cue List, Patch, DMX Output. F3 on the Patch tab switches its sub-view (Channels / Types). |
+| ↑ ↓ | Scroll the active tab by one row |
+| ← → | Patch tab: Channels / Types sub-view |
 | Ctrl+F / Ctrl+B | Scroll a page down / up |
+| F10 | Debug: show the raw key bytes under the command line (U12) |
 | F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi <repo>/main.bin`) with stdin = `/dev/null`, and reads the tty from its output. |
 
 Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selection is `!`. None of the three can be typed.
@@ -184,3 +186,21 @@ A single parser (`engine/`, compiled for both host and Pi) runs over the byte st
 - **Pi:** re-parses and re-validates against the true state, executes, and replies `OK`, `WARN(text)`, `ERR(text)` or `NEED_CONFIRM(text)`.
 
 Confirms: Record or Move onto an existing cue, re-patching a channel, Delete (cue, chan or type), Save over an existing slot, Load.
+
+## 6. Screen
+
+The UI is in `gui/` (platform independent, 1280×720 logical, 8×16 font). Top to bottom:
+
+1. **Tab strip**: F1 Live, F2 Cue List, F3 Patch (sub-view shown in the label), F4 DMX Output.
+2. **Status bar**: the link (a red `OFFLINE: local engine` pill when there is no Pi, U10), current cue (`(modified)` when any manual value is set), next cue, a fade progress bar, the selection, Pi uptime and DMX frame rate.
+3. **Tab content**:
+   - **Live**: one tile per patched channel, in channel order: number (highlighted when selected), intensity (`FL` = 255, otherwise percent), color swatch and Focus, Pos in degrees. Values are red when set manually since the last cue, blue while fading up and green while fading down (F26); white otherwise.
+   - **Cue List**: number, time, value count; the current cue is highlighted with its fade progress and `modified` flag, the next cue is marked `N`.
+   - **Patch**: Channels (chan, type, address, slot range, properties) or Types (channel count, offset per property, pan/tilt range, defaults). Channels of an undefined type are shown in red (E16).
+   - **DMX Output**: all 512 slots, 32 per row, each cell colored by the channel that owns it; the owner's number marks its first slot. Overlapping fixtures are red.
+4. **Command area**: the tip or reply (green OK, yellow warn/confirm, red error, grey hint), then the line in words after `Live:` (`Confirm (Enter/Esc):` while confirming), with ◆ once executed. A line too long for the screen shows its end.
+
+Strings drawn by the GUI may carry ANSI SGR color codes (`\x1b[<n>m`, n = 0, 39, 30–37, 90–97; F27).
+
+The host window scale is `--scale N` or `$PTC_SCALE` (default: 2 if the screen fits it, else 1; H4).
+

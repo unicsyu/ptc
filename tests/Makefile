@@ -1,5 +1,5 @@
 REPO_ROOT := $(abspath ..)
-TARGETS := serialization.host.elf ptcscript.host.elf
+TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf
 
 LDLIBS ?=
 
@@ -13,8 +13,13 @@ all: $(TARGETS)
 check: all
 	./serialization.host.elf
 	./ptcscript.host.elf scripts/*.ptc
+	mkdir -p shots && ./guishot.host.elf scripts/demo.shot shots
+
+shots: guishot.host.elf
+	mkdir -p shots && ./guishot.host.elf scripts/demo.shot shots
 
 clean:
 	rm -f $(TARGETS) $(COMMON_OBJS)
+	rm -rf shots
 
-.PHONY: all check clean
+.PHONY: all check clean shots

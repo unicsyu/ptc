@@ -380,6 +380,41 @@ void engine_move_cue(show_engine_t *e, uint32_t from, uint32_t to)
         e->current_cue = to;
 }
 
+int engine_copy_cue(show_engine_t *e, uint32_t from, uint32_t to)
+{
+    cue_t *src = engine_find_cue(e, from);
+    if (!src || from == to)
+        return 0;
+    cue_val_t *vals = 0;
+    if (src->n_vals)
+    {
+        vals = (cue_val_t *)kalloc(src->n_vals * sizeof(cue_val_t));
+        if (!vals)
+            return -1;
+        memcpy(vals, src->vals, src->n_vals * sizeof(cue_val_t));
+    }
+    cue_t *dst = engine_find_cue(e, to);
+    if (!dst)
+    {
+        dst = (cue_t *)kalloc(sizeof(cue_t));
+        if (!dst)
+        {
+            if (vals)
+                kfree(vals);
+            return -1;
+        }
+        memset(dst, 0, sizeof(*dst));
+        dst->number = to;
+        insert_sorted(e, dst);
+    }
+    if (dst->vals)
+        kfree(dst->vals);
+    dst->vals = vals;
+    dst->n_vals = src->n_vals;
+    dst->time_ms = src->time_ms;
+    return 0;
+}
+
 int engine_patch(show_engine_t *e, uint32_t chan, uint32_t type, uint32_t address)
 {
     device_t *d = e->chan[chan];

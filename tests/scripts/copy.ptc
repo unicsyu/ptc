@@ -1,0 +1,86 @@
+# Copy Cue and Copy Chan.
+
+? display Cq1q3 | Copy Cue 1 Cue 3
+? display Cc1c3t5 | Copy Chan 1 Chan 3 Thru 5
+
+# type 1: dimmer + RGB; type 2: dimmer + pan/tilt (360 x 180); type 3: pan/tilt only (540 x 270)
+> p1c4a1i2 3 4
+> p2c3a1l2 3R360 180
+> p3c2l1 2
+> pc1t3 1a1
+> pc4 2a20
+> pc5 3a30
+> pc6 3a40
+
+# ---- Copy Cue ----
+> c1t3a50
+> rq1T2
+> Cq1q3
+= ok
+? cues 2
+? cuetime 3 2000
+? current 1
+> c1t3ao
+> g3T0
+? chan 2 at 128
+
+> Cq7q1
+= error
+=~ Cue 7 does not exist
+> Cq1q1
+= error
+
+# overwrite needs a confirm
+> c1t3af
+> rq2
+> Cq2q1
+= confirm
+=~ Cue 1 exists
+>! Cq2q1
+= ok
+> g1T0
+? chan 1 at 255
+> Cq1.5
+= incomplete
+
+# ---- Copy Chan ----
+> c1a40i100 0 50
+> Cc1c2t3
+= ok
+? sel 2 3
+? chan 3 at 102
+? chan 3 red 255
+? chan 3 blue 128
+? manual 3 red 1
+
+# only shared properties: 4 gets the dimmer, no color
+> Cc1c4
+= ok
+? chan 4 at 102
+
+# nothing in common: color fixture vs pan/tilt-only
+> Cc1c5
+= warn
+=~ share no properties
+
+# pan/tilt copy degrees: 180 deg pan on the 360 type -> 180 deg on 540
+> c4l180 90
+> Cc4c5
+= ok
+? chan 5 pan 85
+? chan 5 tilt 85
+# 540 deg pan does not fit the 360 type: clamped
+> c6l540 0
+> Cc6c4
+= warn
+=~ Pos clamped
+? chan 4 pan 255
+
+> Cc9c1
+= error
+=~ Chan 9 is not patched
+> Cc1c2+9
+= warn
+=~ unpatched
+> Cc1
+= incomplete

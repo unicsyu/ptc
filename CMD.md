@@ -21,6 +21,7 @@ Letters are **case-sensitive**: uppercase means Shift+letter.
 | `q` | Cue | `d` | Delete | `o` | Out |
 | `p` | Patch | `s` | Save | `T` | Time |
 | `S` | Load | `D` | Default | `R` | Range |
+| `C` | Copy | | | | |
 | `0`â€“`9` | digit | `.` | decimal point | Space | number separator |
 
 `w` is Wheel (type definitions only, see Â§4). Free keys: `b e h j n v x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
@@ -49,7 +50,7 @@ Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selec
 Spaces are only meaningful **between two numbers**, where they separate them. A space anywhere else is ignored, and so is a repeated space.
 
 ```ebnf
-line        = select | actions | cue_cmd | patch_cmd | delete_cmd | file_cmd ;
+line        = select | actions | cue_cmd | patch_cmd | delete_cmd | copy_cmd | file_cmd ;
 
 (* channels: selection + live actions *)
 select      = "c" chanlist [ actions ] ;           (* no actions = select only *)
@@ -86,6 +87,9 @@ delete_cmd  = "d" "c" chanlist                     (* unpatch channels *)
             | "d" "q" cuenum
             | "d" "p" int ;                        (* delete type *)
 
+copy_cmd    = "C" "q" cuenum "q" cuenum            (* Copy Cue <from> Cue <to> *)
+            | "C" "c" int "c" chanlist ;           (* Copy Chan <source> Chan <targets> *)
+
 file_cmd    = "s" int                              (* Save slot *)
             | "S" int ;                            (* Load slot *)
 
@@ -107,6 +111,8 @@ Examples (keys, then display):
 | `p1c12a1i3 4 5l6 7R540 270D8 255` | Patch 1 Chan 12 At 1 Color 3 4 5 Pos 6 7 Range 540 270 Default 8 255 |
 | `pc1t4 1a101` | Patch Chan 1 Thru 4 1 At 101 |
 | `dq3` | Delete Cue 3 |
+| `Cq1q3` | Copy Cue 1 Cue 3 |
+| `Cc1c3t5` | Copy Chan 1 Chan 3 Thru 5 |
 | `s3` / `S3` | Save 3 / Load 3 |
 
 ## 3. Values and ranges
@@ -142,6 +148,7 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` â
 - An action cancels any fade running on the same channel property.
 - Channels in the list that aren't patched are skipped, with a warning. So are properties a fixture lacks.
 - Color with three values on an RGBW fixture sets W to 0. A fourth value on an RGB fixture is dropped, with a warning.
+- **Copy Chan s Chan list** copies channel s's live values (fade targets) onto each target, snapping, as manual values, for the properties both fixtures have. Pan and tilt copy in degrees, so different ranges keep the same angle (clamped to the target's range). The targets become the selection. An unpatched source is an error; unpatched targets are skipped with a warning.
 
 ### Cues
 - **Record Cue n [Time t]** snapshots every patched channel Ã— every mapped property. The default time is 3 s.
@@ -152,6 +159,7 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` â
   It clears the manual flags on the properties it touches. Stored values for unpatched channels are ignored.
 - **Next / Prev** go to the adjacent cue in number order, using the time of the target cue. At either end they do nothing.
 - **Move Cue a b** renumbers a cue and keeps the list sorted. Moving onto an existing cue asks for confirmation.
+- **Copy Cue a Cue b** duplicates cue a (its values and time) as cue b. Copying onto an existing cue asks for confirmation. Live output and the current cue do not change.
 - **Delete Cue n** removes it. If n is the current cue, the current cue resets to none (E37).
 - While any manual flag is set, the current cue is shown as *modified*.
 

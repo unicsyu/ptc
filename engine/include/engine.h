@@ -146,6 +146,7 @@ int engine_update(show_engine_t *e, uint32_t number); // re-snapshot, keep time
 void engine_goto(show_engine_t *e, cue_t *cue, uint32_t time_ms);
 void engine_move_cue(show_engine_t *e, uint32_t from, uint32_t to); // `to` is overwritten
 void engine_delete_cue(show_engine_t *e, uint32_t number);
+int engine_copy_cue(show_engine_t *e, uint32_t from, uint32_t to); // `to` is overwritten; -1 on OOM
 int engine_patch(show_engine_t *e, uint32_t chan, uint32_t type, uint32_t address);
 void engine_unpatch(show_engine_t *e, uint32_t chan);
 

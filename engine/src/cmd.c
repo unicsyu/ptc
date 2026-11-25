@@ -40,6 +40,8 @@ typedef enum
     K_DEL_TYPE,
     K_SAVE,
     K_LOAD,
+    K_COPY_CUE,
+    K_COPY_CHAN,
 } kind_t;
 
 #define A_AT 1u
@@ -593,6 +595,7 @@ static const char *tok_word(int c)
     case TOK_TIME: return "Time";
     case TOK_DEFAULT: return "Default";
     case TOK_RANGE: return "Range";
+    case TOK_COPY: return "Copy";
     case TOK_WHEEL: return "Wheel";
     case TOK_NEXT: return "Next";
     case TOK_PREV: return "Prev";
@@ -700,6 +703,34 @@ static void parse(parser_t *p)
             {
                 skip_sp(p);
                 p_syntax(p, "expected Chan Cue Patch", 0);
+            }
+            break;
+        }
+        case TOK_COPY:
+        {
+            int c2 = peek(p);
+            if (!c2)
+                p_incomplete(p, "Chan Cue");
+            else if (c2 == TOK_CUE)
+            {
+                consume(p);
+                cmd.kind = K_COPY_CUE;
+                cmd.cue_a = p_cue(p);
+                expect(p, TOK_CUE, "Cue");
+                cmd.cue_b = p_cue(p);
+            }
+            else if (c2 == TOK_CHAN)
+            {
+                consume(p);
+                cmd.kind = K_COPY_CHAN;
+                cmd.addr = p_num(p, 1, MAX_CHAN, 0, "channel"); /* the source */
+                expect(p, TOK_CHAN, "Chan");
+                p_chanlist(p);
+            }
+            else
+            {
+                skip_sp(p);
+                p_syntax(p, "expected Chan Cue", 0);
             }
             break;
         }
@@ -1242,6 +1273,99 @@ static void do_delete_type(ctx_t *x)
         memset(&e->types[cmd.type], 0, sizeof(fixture_type_t));
 }
 
+static void do_copy_cue(ctx_t *x)
+{
+    show_engine_t *e = x->e;
+    if (!engine_find_cue(e, cmd.cue_a))
+    {
+        cue_msg(x, "Cue ", cmd.cue_a, " does not exist");
+        c_error(x, x->tmp);
+        return;
+    }
+    if (cmd.cue_a == cmd.cue_b)
+    {
+        c_error(x, "copy onto itself");
+        return;
+    }
+    if (engine_find_cue(e, cmd.cue_b))
+    {
+        cue_msg(x, "Cue ", cmd.cue_b, " exists. Overwrite?");
+        if (c_confirm(x, x->tmp))
+            return;
+    }
+    if (x->exec && !x->stop && engine_copy_cue(e, cmd.cue_a, cmd.cue_b) < 0)
+        oom(x);
+}
+
+/* Pan/tilt are stored as a fraction of the type's range: copy degrees. */
+static uint8_t copy_pos(const fixture_type_t *from, const fixture_type_t *to, prop_t p, uint8_t v, uint32_t *clamped)
+{
+    uint32_t def = p == P_PAN ? DEFAULT_PAN_RANGE : DEFAULT_TILT_RANGE;
+    uint32_t rf = p == P_PAN ? from->pan_range : from->tilt_range;
+    uint32_t rt = p == P_PAN ? to->pan_range : to->tilt_range;
+    rf = rf ? rf : def;
+    rt = rt ? rt : def;
+    uint32_t deg = (v * rf + 127) / 255;
+    if (deg > rt)
+    {
+        deg = rt;
+        (*clamped)++;
+    }
+    return (uint8_t)((deg * 255 + rt / 2) / rt);
+}
+
+/* Copy Chan <src> Chan <list>: the source's live values (fade targets) onto
+ * each target, for the properties both have. Sets the selection to the targets. */
+static void do_copy_chan(ctx_t *x)
+{
+    show_engine_t *e = x->e;
+    uint32_t src = cmd.addr;
+    const device_t *s = e->chan[src];
+    const fixture_type_t *ts = engine_dev_type(e, s);
+    if (!ts)
+    {
+        type_msg(x, "Chan ", src, " is not patched");
+        c_error(x, x->tmp);
+        return;
+    }
+    if (x->exec)
+        engine_set_selection(e, cmd.chans, cmd.n_chans);
+    uint32_t unpatched = 0, patched = 0, nothing = 0, clamped = 0;
+    for (uint32_t i = 0; i < cmd.n_chans; i++)
+    {
+        uint32_t ch = cmd.chans[i];
+        const fixture_type_t *t = engine_dev_type(e, e->chan[ch]);
+        if (ch == src)
+            continue;
+        if (!t)
+        {
+            unpatched++;
+            continue;
+        }
+        patched++;
+        int any = 0;
+        for (uint32_t p = 0; p < PROP_COUNT; p++)
+        {
+            if (!engine_has_prop(t, (prop_t)p) || !engine_has_prop(ts, (prop_t)p))
+                continue;
+            uint8_t v = engine_target(s, (prop_t)p);
+            if (p == P_PAN || p == P_TILT)
+                v = copy_pos(ts, t, (prop_t)p, v, &clamped);
+            if (x->exec)
+                engine_set_prop(e, ch, (prop_t)p, v, 0, 1);
+            any = 1;
+        }
+        if (!any)
+            nothing++;
+    }
+    if (cmd.n_chans && !patched && unpatched)
+        c_warn(x, "no patched channels");
+    else
+        warn_count(x, unpatched, " unpatched, skipped");
+    warn_count(x, nothing, " share no properties with the source");
+    warn_count(x, clamped, " Pos clamped to range");
+}
+
 static void do_save(ctx_t *x)
 {
     show_engine_t *e = x->e;
@@ -1400,6 +1524,12 @@ void cmd_eval(show_engine_t *e, const char *line, uint32_t flags, cmd_result_t *
         break;
     case K_LOAD:
         do_load(&x);
+        break;
+    case K_COPY_CUE:
+        do_copy_cue(&x);
+        break;
+    case K_COPY_CHAN:
+        do_copy_chan(&x);
         break;
     default:
         break;

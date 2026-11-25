@@ -860,3 +860,13 @@ Decided in chat (option 3 of three): wheel fixtures take Color like RGB fixtures
 - **Small mover gobo:** slot 6 = 10 selected Gobo 1 (open is 0–7), so the new type line sets it to 0.
 - **Big mover:** its wheel positions are evenly spaced below 50% (DMX 0–127); 50% and up is auto rotation. The entries use the middle of each 8-wide step (4, 12, … 116), in the order observed. The two repeated whites are left out, because open white at 4 covers them.
 
+
+---
+
+# Implementation notes: Copy (2026-11-24)
+
+Asked for in chat: `C` = Copy, as `Copy Cue 1 Cue 3` and `Copy Chan 1 Chan 3`. Spec in `CMD.md` §2 and §4. Choices made without asking (say if any should change):
+- **Copy Cue** copies the values and the cue time. It does not go to the new cue, and it asks before overwriting, like Move.
+- **Copy Chan** copies live values only (what the source is at, or fading to), not the channel's values inside recorded cues. Record or Update afterwards to keep them. The result is manual and instant; `Time` is not accepted.
+- The target may be a list (`Cc1c3t5`); the source is one channel. Only properties both fixtures have are copied, so copying a par onto a mover gives it the dimmer and color but leaves pan/tilt alone.
+- Pan/tilt copy as degrees, not raw 0–255, because types can have different ranges.

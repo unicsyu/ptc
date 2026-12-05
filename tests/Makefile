@@ -1,7 +1,7 @@
 REPO_ROOT := $(abspath ..)
-TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf linktest.host.elf
+TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf linktest.host.elf luatest.host.elf
 
-LDLIBS ?=
+LDLIBS ?= -lm
 
 COMMON_OBJS = $(shell find $(REPO_ROOT) -type f -name '*.host.o' -not -path '*/host/*' -not -path '*/tests/*')
 
@@ -14,6 +14,7 @@ check: all
 	./serialization.host.elf
 	./ptcscript.host.elf scripts/*.ptc
 	./linktest.host.elf
+	./luatest.host.elf
 	mkdir -p shots && ./guishot.host.elf scripts/demo.shot shots
 
 shots: guishot.host.elf

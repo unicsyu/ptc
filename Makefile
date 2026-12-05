@@ -7,6 +7,7 @@ deps:
 	$(MAKE) -C $(REPO_ROOT)/lib
 	$(MAKE) -C $(REPO_ROOT)/gui
 	$(MAKE) -C $(REPO_ROOT)/engine
+	$(MAKE) -C $(REPO_ROOT)/lua
 	$(MAKE) -C $(REPO_ROOT)/pos
 
 $(REPO_ROOT)/host/xfb.host.elf: deps
@@ -27,5 +28,6 @@ clean:
 	$(MAKE) -C $(REPO_ROOT)/host clean
 	$(MAKE) -C $(REPO_ROOT)/pos clean
 	$(MAKE) -C $(REPO_ROOT)/engine clean
+	$(MAKE) -C $(REPO_ROOT)/lua clean
 	rm -f host.elf
 	find $(REPO_ROOT) -name '*.d' -not -path '*/.git/*' -delete

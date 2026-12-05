@@ -29,6 +29,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `tests/ptcscript.c` runs `.ptc` scripts: lines of raw token keys (`> c1t5a50`), status asserts (`= warn`, `=~ text`), state asserts (`? dmx 101 128`, `? chan 1 at 128`, `? sel 5 4 3`), and clock steps (`~ 1500`). The full syntax is in the file's header comment. Add a test by adding a `.ptc` file to `tests/scripts/`.
 - `tests/serialization.c` is a field-by-field check of the wire format.
 - `tests/linktest.c` runs the host↔Pi protocol end to end in memory.
+- `tests/luatest.c` checks `lua/port/pmath.c` against libm, number formatting and parsing against printf/strtod, and runs the shared Lua bench (`lua/port/bench.c`).
 - `tests/guishot.c` drives the UI headless from a script (`scripts/demo.shot`: keys, clock steps, link state) and writes PPM screenshots to `tests/shots/` (`make -C tests shots`; view with `convert x.ppm x.png`). Use it to check UI changes without a display.
 - New test binaries need a stub `render_put_pixel()`, because the GUI objects get linked in.
 
@@ -67,7 +68,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 
 **Host (`host/`)**: `xfb.c` is the X11 console: XShm framebuffer at an integer scale (`--scale N` / `$PTC_SCALE`), ~60 Hz loop. `translate_key()` maps X11 events to `keys.h` codes → `cmdline_key()` → `gui_key()`. Connected, its engine is a mirror of the Pi and lines go over the link; offline, lines run locally and a reconnect after offline changes asks Enter (Pi's show) / F8 (upload). `--keys` plays a key script and `{shot name}` dumps the framebuffer: use it to test the real app without typing into a window (the window manager here may refuse focus to xdotool). `showdir.c` holds the local show slots. `ptclink.c` is the Linux transport (tty via `pi --list`, raw 1152000 baud, F12 boot child with stdin=/dev/null, pings, Pi logs to stdout and `pi.log`). `ptcctl.c` is a CLI on the same transport for scripting the real Pi (`host/ptcctl.host.elf --boot --yes 'pc1 1a1' '?dmx 1 8'`). `lib/include/errno.h` shadows libc's on the shared include path, so host code that needs `errno` includes `/usr/include/errno.h` explicitly.
 
-**Pi (`pos/`)**: `notmain()` in `main.c` boots with DMX all zero and an empty show, starts the host link, then loops: `hostlink_poll()`, and every 5 ms `engine_tick(e, timer_get_msec())` + `dmx_render_frame()` into the buffer the DMA keeps reading (tearing accepted). DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s; `pcm_dma_start()` loops a DMA control block (channel 0) over `dmx_frame_buffer`. `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). `pos/src/hostlink.c` glues `link.c` to the PL011 and redirects `printk` (`printk_hook` in `cstr.c`) into LOG frames. The Pi build does not render the GUI yet (`render_put_pixel` is a stub). Test binaries: `enginetest.c` (show programmed through command strings), `findchan.c` (raw slot walker), `uarttest.c` + `tools/uarttest.py` (PL011 echo/burst check).
+**Pi (`pos/`)**: `notmain()` in `main.c` boots with DMX all zero and an empty show, starts the host link, then loops: `hostlink_poll()`, and every 5 ms `engine_tick(e, timer_get_msec())` + `dmx_render_frame()` into the buffer the DMA keeps reading (tearing accepted). DMX goes out on GPIO 21 via PCM/I2S at 250 kbit/s; `pcm_dma_start()` loops a DMA control block (channel 0) over `dmx_frame_buffer`. `timer_get_msec()` on Pi is `usec >> 10` (1 "ms" = 1.024 ms). `pos/src/hostlink.c` glues `link.c` to the PL011 and redirects `printk` (`printk_hook` in `cstr.c`) into LOG frames. The Pi build does not render the GUI yet (`render_put_pixel` is a stub). Test binaries: `enginetest.c` (show programmed through command strings), `findchan.c` (raw slot walker), `uarttest.c` + `tools/uarttest.py` (PL011 echo/burst check), `luatest.c` (Lua speed/correctness, caches off then instruction cache on).
 
 **Pi UART (`lib/src/pl011.c`), measured on hardware:**
 - `pl011_switch()` waits for the mini UART, sets the UART clock to 48 MHz via the mailbox (`mailbox_process` lives in `emmc.c`), brings up the PL011 at the same baud and moves GPIO 14/15 to ALT0.
@@ -75,6 +76,14 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - RX is the UART interrupt (FIFO half full + receive timeout) into a ring. RX DMA was tried and dropped: the PL011 only raises its DMA request near a full FIFO, so message tails stuck there, and draining them by CPU raced the DMA (lost and reordered bytes).
 - `lib/src/irq.S` + `irq_c.c` are a minimal IRQ layer: vectors copied to 0x0, IRQ stack at 0x9000000, `irq_attach(n, fn)`.
 - `start.S` zeroes `.bss` (`__bss_start__`/`__bss_end__` from `memmap.ld`); before that, statics were whatever RAM held.
+
+**Lua (`lua/`)**: Lua 5.4.7 for scripts (planned: FX), built for both platforms. Details are in `lua/README.md`.
+- On the Pi, Lua needs no libc: only `lib/` plus `lua/port/luaport.c` and libgcc.
+- `pmath.c` replaces libm and printf/strtod for Lua on **both** platforms, so the Pi and the host mirror compute bit-identical results. Lua is compiled with `-ffp-contract=off`.
+- `ptclua.h` is the API: one state per fixed arena (memory cap), an instruction budget on every run or call, and sandboxed libraries (base/table/math/coroutine; no io/os/string/debug).
+- Lua's own headers are in `lua/src/`, deliberately not on the repo-wide include path. Port files that include both Lua headers and Pi lib headers must avoid `cstr.h`, which clashes with `stdio.h` (see `ptclua.c`).
+- `pos/Makefile` links `lua/` objects only into binaries that use them (`luatest.bin`), so `main.bin` stays small.
+- Every Pi binary links `-lgcc` for division and soft-float helpers. `lib/src/pimath.c` no longer defines `__aeabi_*`/`__divsi3`: those clashed with libgcc, and their signed versions were wrong.
 
 **Show files:**
 - Pi: `pos/src/showfs.c` keeps slot n as `SHOWn.PTC` in the SD card's FAT32 root directory, on top of `lib/src/emmc.c` + `pifat.c`. `fat32_init` accepts partition types 0x0B and 0x0C. Saving is unlink + create, the same path as the bootloader's "Load to eMMC", followed by a read-back compare.

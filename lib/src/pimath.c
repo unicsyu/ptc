@@ -37,45 +37,11 @@ uint32_t math_mod(uint32_t num, uint32_t den)
     udivmod(num, den, &quot, &rem);
     return rem;
 }
-uint32_t __aeabi_uidiv(uint32_t num, uint32_t den)
-{
-    uint32_t q, r;
-    udivmod(num, den, &q, &r);
-    return q;
-}
-uint32_t __aeabi_uidivmod(uint32_t num, uint32_t den)
-{
-    uint32_t q, r;
-    udivmod(num, den, &q, &r);
-    __asm__ volatile(
-        "mov r1, %0"
-        :
-        : "r"(r)
-        : "r1");
-    return q; // r is returned in r1 by ABI
-}
 
-uint32_t __divsi3(uint32_t num, uint32_t den)
-{
-    return math_div(num, den);
-}
-
-uint32_t __udivsi3(uint32_t num, uint32_t den)
-{
-    return math_div(num, den);
-}
-
-uint32_t __modsi3(uint32_t num, uint32_t den)
-{
-    return math_mod(num, den);
-}
-
-uint32_t __umodsi3(uint32_t num, uint32_t den)
-{
-    return math_mod(num, den);
-}
-
-uint32_t __divdi3(uint32_t num, uint32_t den)
-{
-    return math_div(num, den);
-}
+/*
+ * The compiler's division helpers (__aeabi_uidiv, __aeabi_idiv, __divsi3,
+ * 64-bit division, soft-float doubles, ...) come from libgcc, linked into
+ * every Pi binary (scripts/Makefile.ld). They used to be defined here, but
+ * these versions treated signed operands as unsigned (-7 / 2 was wrong) and
+ * clashed with libgcc once Lua needed the rest of it.
+ */

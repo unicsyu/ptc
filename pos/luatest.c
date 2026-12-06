@@ -3,8 +3,11 @@
  *
  * Runs the same bench as the host (tests/luatest.c) twice: first with the
  * caches as the bootloader left them, then with the instruction cache and
- * branch prediction turned on (one CP15 bit each; the data cache needs page
- * tables, so it stays off). Output on the mini UART at the bootloader baud.
+ * branch prediction turned on (one CP15 bit each), then with the MMU and the
+ * data cache on as well (identity-mapped 1 MB sections: peripherals as
+ * device memory, everything else write-back cacheable). Nothing here uses
+ * DMA, so no cache maintenance is needed. Output on the mini UART at the
+ * bootloader baud.
  *
  *   make -C pos luatest && pi --reboot pos/luatest.bin < /dev/null
  *   tools/readtty.py 60      (or watch the pi tool's output)
@@ -14,8 +17,12 @@
 #include "pictl.h"
 #include "mem.h"
 #include "ptclua.h"
+#include "emmc.h"
+uint32_t mailbox_clock_rate(clock_type ct); /* emmc.c */
 
+#define CTRL_MMU (1u << 0)
 #define CTRL_DCACHE (1u << 2)
+#define CTRL_XP (1u << 23) /* ARMv6 page table format */
 #define CTRL_BRANCH (1u << 11)
 #define CTRL_ICACHE (1u << 12)
 
@@ -32,6 +39,34 @@ static void cp15_set_ctrl(uint32_t v)
     isb();
 }
 
+/* first-level table: 4096 entries, one per 1 MB section, 16 KB aligned */
+static uint32_t ttb[4096] __attribute__((aligned(16384)));
+
+#define SECTION (2u << 0)
+#define AP_RW (3u << 10)
+#define NORMAL_WB ((1u << 12) | (1u << 3) | (1u << 2)) /* TEX 001, C, B: write-back, write-allocate */
+#define DEVICE (1u << 2)                               /* TEX 000, B: shared device */
+
+static void mmu_on(void)
+{
+    for (uint32_t i = 0; i < 4096; i++)
+    {
+        uint32_t mb = i & 0x3ff; /* the bus ignores the top two address bits (heap is at 0xC1...) */
+        int periph = mb >= 0x200 && mb < 0x220;
+        ttb[i] = (i << 20) | SECTION | AP_RW | (periph ? DEVICE : NORMAL_WB);
+    }
+    dsb();
+    asm volatile("mcr p15, 0, %0, c2, c0, 2" ::"r"(0));            /* TTBCR: TTBR0 only */
+    asm volatile("mcr p15, 0, %0, c2, c0, 0" ::"r"((uint32_t)ttb)); /* TTBR0, walks uncached */
+    asm volatile("mcr p15, 0, %0, c3, c0, 0" ::"r"(1));            /* domain 0: client */
+    invalidate_dcache();
+    invalidate_icache();
+    flush_tlb();
+    flush_branch_predictor();
+    dsb();
+    cp15_set_ctrl(cp15_ctrl() | CTRL_XP | CTRL_MMU | CTRL_DCACHE | CTRL_ICACHE | CTRL_BRANCH);
+}
+
 static void report_caches(void)
 {
     uint32_t c = cp15_ctrl();
@@ -42,7 +77,7 @@ static void report_caches(void)
 void notmain(void)
 {
     kalloc_init();
-    printk("luatest: start\n");
+    printk("luatest: start, ARM clock %u MHz\n", mailbox_clock_rate(CT_ARM) / 1000000);
 
     report_caches();
     int fail = ptclua_bench(timer_get_usec);
@@ -51,6 +86,11 @@ void notmain(void)
     invalidate_icache();
     flush_branch_predictor();
     cp15_set_ctrl(cp15_ctrl() | CTRL_ICACHE | CTRL_BRANCH);
+    report_caches();
+    fail += ptclua_bench(timer_get_usec);
+
+    printk("\nluatest: turning on the MMU and the data cache\n");
+    mmu_on();
     report_caches();
     fail += ptclua_bench(timer_get_usec);
 

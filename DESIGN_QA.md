@@ -882,3 +882,4 @@ Asked in chat on the `FX.md` draft. The answers, as recorded in `FX.md` §10:
 - **Overlap is allowed:** effects on the same property of a channel stack in start order.
 - **Keeping a parameter:** a lone `.` keeps its current value (`e1 . 80`).
 - Still open: blend modes (Q2), keys (Q7), chase order beyond selection order (Q8).
+- **Follow-up, same day:** blend modes add / replace / scale per property (Q2), keys `e` Effect and `E` Load Effect (Q7), and selection order is the effect order (Q8). All FX questions are now answered.

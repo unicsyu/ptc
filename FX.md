@@ -1,8 +1,7 @@
 # PTC effects (FX): Lua interface and definitions
 
 Status: **draft for discussion**. Nothing here is implemented yet except the Lua runtime itself
-(`lua/`, see `lua/README.md`). Questions are marked **Q1**, **Q2**, … and collected in §10, with
-the answers decided so far (2026-12-06).
+(`lua/`, see `lua/README.md`). Questions are marked **Q1**, **Q2**, … and their answers (2026-12-06) are in §10.
 
 ## 1. Goals
 
@@ -243,11 +242,9 @@ Decided (2026-12-06):
 - **Q5 Pure render**: pure first. Stateful effects are possible later (§12) if a real effect needs them.
 - **Q6 Cues**: effects and their parameters are part of cues.
 
-Open:
-- **Q2 Blend modes**: are add / replace / scale enough? Per property (as proposed) or one mode per effect?
-- **Q7 Keys**: `e` Effect and `E` Load Effect, as proposed?
-- **Q8 Groups beyond selection order**: chases often want an order other than selection order
-  (by position on the truss). Selection order is enough for now?
+- **Q2 Blend modes**: add / replace / scale, chosen per property in `writes`.
+- **Q7 Keys**: `e` Effect, `E` Load Effect.
+- **Q8 Order**: selection order is the effect order (re-select in another order to change it).
 
 ## 11. More examples
 

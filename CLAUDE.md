@@ -38,6 +38,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 
 - Every module (`lib`, `engine`, `gui`, `pos/src`) compiles each `.c` twice, to `*.pi.o` (`-DPLATFORM=1`) and `*.host.o` (`-DPLATFORM=2`). `lib` builds only `.pi.o`, so lib code is Pi-only. The host gets libc through shims.
 - Header dependencies are tracked (`-MMD -MP` in `scripts/Makefile.gcc`, `.d` files next to the objects). Before that, editing a struct in a header silently linked stale objects (it crashed `linktest`). Test binaries are only relinked by `make -C tests`.
+- `make clean` also cleans `tests/` (it deletes every `.d`; test objects left behind would never rebuild after a header change, which crashed tests twice).
 - Linking is done by `find`: the host links **every `*.host.o` in the repo** outside `host/` (and `tests/`), and the Pi links **every `*.pi.o`** outside `pos/`, plus `pos/src/*.pi.o`. A stale object from a deleted or renamed source is still linked, so run `make clean` after removing files. Each binary must provide its own `notmain()` (Pi) or `main()` (host) and its own `render_put_pixel()`.
 - Include paths come from every `include/` directory in the tree (`-I` for each), so header names must be unique across modules.
 - Pi binaries link with `scripts/memmap.ld`. `.list` disassembly is written next to each `.bin`.

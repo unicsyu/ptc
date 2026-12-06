@@ -38,6 +38,7 @@ typedef struct
 {
     char name[FX_NAME_LEN];
     uint8_t mode[FXVM_PROPS]; /* fx_blend_t */
+    uint8_t retrigger;        /* starting it again restarts t (a flash), instead of keeping the phase */
     uint8_t n_params;
     fx_param_t param[FX_MAX_PARAMS];
 } fx_info_t;

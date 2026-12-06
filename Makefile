@@ -29,5 +29,6 @@ clean:
 	$(MAKE) -C $(REPO_ROOT)/pos clean
 	$(MAKE) -C $(REPO_ROOT)/engine clean
 	$(MAKE) -C $(REPO_ROOT)/lua clean
+	$(MAKE) -C $(REPO_ROOT)/tests clean # its objects too: the .d files below go, so they'd never rebuild
 	rm -f host.elf
 	find $(REPO_ROOT) -name '*.d' -not -path '*/.git/*' -delete

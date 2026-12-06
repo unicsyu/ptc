@@ -902,6 +902,8 @@ static void render_patch_effects(gui_t *g, show_engine_t *e)
                     sb_puts(&sb, mode_names[d->info.mode[p]]);
                     sb_puts(&sb, "  ");
                 }
+            if (d->info.retrigger)
+                sb_puts(&sb, GUI_SGR("95") "retrigger");
             gui_draw_string(buf, 368, y, C_TEXT);
             sb_init(&sb, buf, sizeof(buf));
             for (int k = 0; k < d->info.n_params; k++)

@@ -66,6 +66,7 @@ end
 | `name` | yes | shown in the tip line, the Effects view and errors (≤ 15 characters) |
 | `writes` | yes | map of property → mode. Properties: `dim red green blue white pan tilt focus`. Modes: §5 |
 | `params` | no | up to **8** parameters, each `{ name, default, unit, min, max }`. `unit` is display text only |
+| `retrigger` | no | `true` for one-shot effects like a flash: starting the effect again on the same channels, or a Goto into a cue that has it, restarts its `t` at 0 instead of keeping its phase |
 | `rate` | no | frames per second the effect needs: `"frame"` (default, every FX tick) or a number ≤ the FX tick rate, for slow effects that should cost less |
 
 The header is checked when the definition is loaded; a bad header is a load error with the line

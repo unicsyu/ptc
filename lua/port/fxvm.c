@@ -310,6 +310,10 @@ static int read_header(lua_State *L, const char *name, fx_info_t *info, char *er
         return -1;
     }
 
+    if (lua_getfield(L, h, "retrigger") != LUA_TNIL)
+        info->retrigger = (uint8_t)lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
     int t = lua_getfield(L, h, "params");
     if (t == LUA_TTABLE)
     {

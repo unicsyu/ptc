@@ -201,7 +201,7 @@ Effects are Lua scripts; the format, blending and stacking are in `FX.md`.
 - `Load Effect n` reads `<repo>/fx/NN-*.lua` (NN = n with two digits, e.g. `fx/01-wave.lua`) into slot n. A script with an error is reported with its file and line, and the slot keeps its previous script. Running effects of that slot use the new script at once.
 - `Effect n p1 p2 ...` starts effect n on the channels, with parameters in the order the script declares them; the tip line names them and marks the next one in brackets.
   - Parameters left out keep their current value on a running effect, or take the default. A lone `.` keeps a parameter and moves on to the next one. Values outside the script's min/max are clamped, with a warning.
-  - On exactly the channels it already runs on, the effect keeps running (same phase) with the new parameters. On some of them, those channels move to a new run of the effect, which starts from its current parameters.
+  - On exactly the channels it already runs on, the effect keeps running (same phase) with the new parameters. An effect whose script says `retrigger = true` (e.g. `fx/06-flash.lua`) starts over instead, so `c20e6` fires the flash again; a Goto into a cue that has it fires it too. On some of them, those channels move to a new run of the effect, which starts from its current parameters.
   - Effects on the same property stack in the order they were started. Unpatched channels are skipped.
   - `Time t` fades the effect in. On a running effect (same channels), it fades the parameters to their new values instead.
 - `Effect Out` stops every effect on the channels; `Effect n Out` only effect n. `Time t` fades out.

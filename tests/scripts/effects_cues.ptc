@@ -150,3 +150,16 @@
 ~ 40
 ? dmx 1 179
 ? roundtrip
+
+# a Goto into a cue with a flash fires it again
+> E5
+> c1t4eo
+> c1t4a30
+> c1e5 2
+> rq8T0
+~ 3000
+? dmx 1 77
+> g8T0
+~ 40
+# decay 2 s, t = 0.04: 30 + 70 * 0.98^2 = 97.2 % = 248
+? dmx 1 248

@@ -192,3 +192,24 @@ p c1t2e2 10
 ? fx 1
 reset
 ? fx 0
+
+# a retrigger effect (flash): starting it again restarts it
+# level 30 %, decay 1 s: 30 + 70 * (1 - t)^2
+> p1c1a1
+> pc1t4 1a1
+> E5
+> c2a30
+> c2e5 1
+= ok
+~ 40
+# t = 0.04: 30 + 70 * 0.9216 = 94.5 % = 241
+? dmx 2 241
+~ 500
+# t = 0.54: 30.2 + 69.8 * 0.2116 = 45.0 % = 115 (30 % is stored as DMX 77)
+? dmx 2 115
+~ 600
+? dmx 2 77
+> c2e5
+~ 40
+? dmx 2 241
+? fx 1

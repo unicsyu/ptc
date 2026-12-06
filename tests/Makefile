@@ -22,7 +22,7 @@ shots: guishot.host.elf
 	mkdir -p shots && ./guishot.host.elf scripts/demo.shot shots
 
 clean:
-	rm -f $(TARGETS) $(COMMON_OBJS)
+	rm -f $(TARGETS) $(COMMON_OBJS) *.host.o *.host.d
 	rm -rf shots
 
 .PHONY: all check clean shots

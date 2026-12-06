@@ -200,6 +200,8 @@ int engine_fx_start(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint
             if (given & (1u << k))
                 to[k] = clamp_param(&info->param[k], params[k]);
         fade_params(x, e->now_ms, to, fade_ms); /* Time on a running effect fades its parameters */
+        if (info->retrigger)
+            x->start_ms = e->now_ms; /* a flash: fire again */
         if (x->lvl_to != 1000)
             set_level(x, e->now_ms, 1000, fade_ms);
         return 0;
@@ -521,6 +523,8 @@ void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms)
             keep[i] = 1;
             is_new[r] = 0;
             fade_params(x, now, f->params, time_ms);
+            if (e->fx[f->slot].info.retrigger)
+                x->start_ms = now; /* every Go fires it again */
             x->failed = 0;
             if (x->lvl_to != 1000)
                 set_level(x, now, 1000, time_ms);

@@ -236,6 +236,11 @@ void engine_fx_tick(show_engine_t *e); // called by engine_tick
 /* cues: snapshot the running effects into c / play c's effects over time_ms */
 int engine_fx_snapshot(show_engine_t *e, cue_t *c);
 void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms);
+/* Bump: fire c's effects again now, on top of what runs, without touching
+ * values or the current cue. Running ones (same definition and channels)
+ * restart at t = 0 with the cue's parameters; the others start at once.
+ * Returns how many it fired; *added = how many weren't running. */
+uint32_t engine_fx_bump(show_engine_t *e, const cue_t *c, uint32_t *added);
 void engine_cue_fx_free(cue_t *c);
 int engine_cue_fx_copy(cue_t *dst, const cue_t *src); // -1 on OOM, dst unchanged
 /* parameters of x at now (mid-fade values) */

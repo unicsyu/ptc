@@ -9,7 +9,7 @@
  *   # comment
  *   > keys          execute directly (confirmed), bypassing the command line
  *   type keys       type each byte as a key
- *   key NAME        ENTER ESC BKSP PGUP PGDN UP DOWN LEFT RIGHT PAGEF PAGEB F1..F12
+ *   key NAME        ENTER ESC BKSP PGUP PGDN UP DOWN LEFT RIGHT PAGEF PAGEB PAUSE F1..F12
  *   ~ MS            advance the clock and tick
  *   link STATE [uptime_ms dmx_hz]   offline booting syncing online
  *   shot NAME       write OUTDIR/NAME.ppm (OUTDIR defaults to ".")
@@ -101,7 +101,7 @@ static int key_from(const char *s)
         const char *name;
         int key;
     } names[] = {{"ENTER", KEY_ENTER}, {"ESC", KEY_ESC},       {"BKSP", KEY_BKSP},       {"PGUP", KEY_PGUP},
-                 {"PGDN", KEY_PGDN},   {"UP", KEY_UP},         {"DOWN", KEY_DOWN},       {"LEFT", KEY_LEFT},
+                 {"PGDN", KEY_PGDN}, {"PAUSE", KEY_PAUSE},   {"UP", KEY_UP},         {"DOWN", KEY_DOWN},       {"LEFT", KEY_LEFT},
                  {"RIGHT", KEY_RIGHT}, {"PAGEF", KEY_PAGE_FWD}, {"PAGEB", KEY_PAGE_BACK}};
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (!strcmp(s, names[i].name))

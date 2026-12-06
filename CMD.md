@@ -22,9 +22,10 @@ Letters are **case-sensitive**: uppercase means Shift+letter.
 | `p` | Patch | `s` | Save | `T` | Time |
 | `S` | Load | `D` | Default | `R` | Range |
 | `C` | Copy | `e` | Effect | `E` | Load Effect |
+| `b` | Bump | | | | |
 | `0`–`9` | digit | `.` | decimal point | Space | number separator |
 
-`w` is Wheel (type definitions only, see §4). Free keys: `b h j n v x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
+`w` is Wheel (type definitions only, see §4). Free keys: `h j n v x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
 
 ### Editing and immediate keys
 
@@ -36,9 +37,10 @@ These keys never enter the buffer.
 | Esc | Clear the line. On an empty line, clear the selection (sends a clear-selection command). If waiting for a confirm, Esc cancels. |
 | Backspace | Delete the last byte (a keyword, digit, `.` or space). On a line already marked ◆, clear it. |
 | PgDn / PgUp | Next / Previous cue. Sent immediately; the line is left untouched. |
-| F1–F4 | Tabs: Live, Cue List, Patch, DMX Output. F3 on the Patch tab switches its sub-view (Channels / Types). |
+| Pause | Bump the current cue: fire its effects again (e.g. a flash). Sent immediately as `b`; the line is left untouched. |
+| F1–F4 | Tabs: Live, Cue List, Patch, DMX Output. F3 on the Patch tab switches its sub-view (Channels / Types / Effects). |
 | ↑ ↓ | Scroll the active tab by one row |
-| ← → | Patch tab: Channels / Types sub-view |
+| ← → | Patch tab: Channels / Types / Effects sub-view |
 | Ctrl+F / Ctrl+B | Scroll a page down / up |
 | F10 | Debug: show the raw key bytes under the command line (U12) |
 | F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi --reboot <repo>/main.bin`, which power-cycles the Pi first) with stdin = `/dev/null`, and reads the tty from its output. |
@@ -50,7 +52,7 @@ Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selec
 Spaces are only meaningful **between two numbers**, where they separate them. A space anywhere else is ignored, and so is a repeated space.
 
 ```ebnf
-line        = select | actions | effect_line | cue_cmd | patch_cmd | delete_cmd | copy_cmd | file_cmd | fx_load ;
+line        = select | actions | effect_line | cue_cmd | patch_cmd | delete_cmd | copy_cmd | file_cmd | fx_load | bump ;
 
 (* channels: selection + live actions *)
 select      = "c" chanlist [ actions ] ;           (* no actions = select only *)
@@ -71,6 +73,7 @@ effect      = "o" [ time ]                         (* Effect Out: stop every eff
             | int { " " param } [ time ] ;         (* Effect n: start it, or change its parameters *)
 param       = decimal | "." digit { digit } | "." ; (* a lone "." keeps that parameter *)
 fx_load     = "E" int ;                            (* Load Effect: <repo>/fx/NN-*.lua into slot n *)
+bump        = "b" [ "q" cuenum ] ;                 (* Bump [Cue n]: fire its effects again; no cue = current (Pause key) *)
 
 (* cues *)
 cue_cmd     = "r" "q" cuenum [ time ]              (* Record Cue *)
@@ -126,6 +129,7 @@ Examples (keys, then display):
 | `e1 . 60` | Effect 1 . 60 (keep the first parameter, set the second) |
 | `c5eoT2` | Chan 5 Effect Out Time 2 |
 | `E1` | Load Effect 1 |
+| `bq4` | Bump Cue 4 (Pause = Bump the current cue) |
 
 ## 3. Values and ranges
 
@@ -204,6 +208,7 @@ Effects are Lua scripts; the format, blending and stacking are in `FX.md`.
   - On exactly the channels it already runs on, the effect keeps running (same phase) with the new parameters. An effect whose script says `retrigger = true` (e.g. `fx/06-flash.lua`) starts over instead, so `c20e6` fires the flash again; a Goto into a cue that has it fires it too. On some of them, those channels move to a new run of the effect, which starts from its current parameters.
   - Effects on the same property stack in the order they were started. Unpatched channels are skipped.
   - `Time t` fades the effect in. On a running effect (same channels), it fades the parameters to their new values instead.
+- **Bump** (`b`, or the Pause key for the current cue): `Bump Cue n` fires cue n's effects again, now, on top of what is running. Effects already running on the same channels restart at t = 0 with the cue's parameters; the cue's other effects start at once (no fade). Values and the current cue don't change, so from the rainbow cue `bq4` adds cue 4's flash. Bumping effects that weren't running marks the cue modified; `Effect Out` stops them. A cue without effects only warns.
 - `Effect Out` stops every effect on the channels; `Effect n Out` only effect n. `Time t` fades out.
 - A script error, or more than 10,000 Lua instructions in one frame, stops that effect only. Its channels return to their cue/manual values.
 - Effects never change the stored values: cues and Copy Chan see the values under the effects. The Live tab shows the output, in magenta where an effect drives it.

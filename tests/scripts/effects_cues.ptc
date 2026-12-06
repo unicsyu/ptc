@@ -163,3 +163,35 @@
 ~ 40
 # decay 2 s, t = 0.04: 30 + 70 * 0.98^2 = 97.2 % = 248
 ? dmx 1 248
+
+# Bump [Cue n] (b; the Pause key sends "b" alone = the current cue):
+# fire a cue's effects again on top, without touching values or the current cue
+? display bq8 | Bump Cue 8
+> g8T0
+~ 3000
+? dmx 1 77
+> b
+= ok
+=~ bumped cue 8: 1 effect
+? current 8
+? modified 0
+~ 40
+? dmx 1 248
+> bq99
+= error
+=~ Cue 99 does not exist
+> bq3
+= warn
+=~ Cue 3 has no effects
+# bumping another cue's flash adds it on top; the current cue stays
+> g3T0
+~ 3000
+? dmx 1 0
+> c1a30
+> bq8
+= ok
+? current 3
+? modified 1
+~ 40
+? dmx 1 248
+? chan 1 at 77

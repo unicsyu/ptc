@@ -44,6 +44,7 @@ typedef enum
     K_COPY_CHAN,
     K_EFFECT,
     K_FX_LOAD,
+    K_BUMP,
 } kind_t;
 
 #define A_AT 1u
@@ -696,6 +697,7 @@ static const char *tok_word(int c)
     case TOK_COPY: return "Copy";
     case TOK_EFFECT: return "Effect";
     case TOK_FXLOAD: return "Load Effect";
+    case TOK_BUMP: return "Bump";
     case TOK_WHEEL: return "Wheel";
     case TOK_NEXT: return "Next";
     case TOK_PREV: return "Prev";
@@ -738,6 +740,11 @@ static void parse(parser_t *p)
         case TOK_EFFECT:
             cmd.kind = K_EFFECT;
             p_effect(p);
+            break;
+        case TOK_BUMP: /* Bump [Cue n]: no cue = the current cue */
+            cmd.kind = K_BUMP;
+            if (accept(p, TOK_CUE))
+                cmd.cue_a = p_cue(p);
             break;
         case TOK_FXLOAD:
             cmd.kind = K_FX_LOAD;
@@ -1740,6 +1747,50 @@ static void do_effect(ctx_t *x)
         e->fx_manual = 1;
 }
 
+/* Bump [Cue n]: fire the cue's effects again, on top, now */
+static void do_bump(ctx_t *x)
+{
+    show_engine_t *e = x->e;
+    uint32_t number = cmd.cue_a ? cmd.cue_a : e->current_cue;
+    if (!number)
+    {
+        c_error(x, "no current cue to bump (Bump Cue n, or Goto a cue first)");
+        return;
+    }
+    cue_t *c = engine_find_cue(e, number);
+    if (!c)
+    {
+        cue_msg(x, "Cue ", number, " does not exist");
+        c_error(x, x->tmp);
+        return;
+    }
+    if (!c->n_fx)
+    {
+        cue_msg(x, "Cue ", number, " has no effects");
+        c_warn(x, x->tmp);
+        return;
+    }
+    if (!x->exec)
+    {
+        cue_msg(x, "fire the effects of cue ", number, " again");
+        sb_t sb;
+        sb_init(&sb, x->info, sizeof(x->info));
+        sb_puts(&sb, x->tmp);
+        return;
+    }
+    uint32_t added = 0;
+    uint32_t fired = engine_fx_bump(e, c, &added);
+    if (added)
+        e->fx_manual = 1; /* effects the current state didn't have */
+    sb_t sb;
+    sb_init(&sb, x->info, sizeof(x->info));
+    sb_puts(&sb, "bumped cue ");
+    sb_cue(&sb, number);
+    sb_puts(&sb, ": ");
+    sb_putu(&sb, fired);
+    sb_puts(&sb, fired == 1 ? " effect" : " effects");
+}
+
 static void do_fx_load(ctx_t *x)
 {
     show_engine_t *e = x->e;
@@ -1889,6 +1940,9 @@ void cmd_eval(show_engine_t *e, const char *line, uint32_t flags, cmd_result_t *
         break;
     case K_FX_LOAD:
         do_fx_load(&x);
+        break;
+    case K_BUMP:
+        do_bump(&x);
         break;
     default:
         break;

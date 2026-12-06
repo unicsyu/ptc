@@ -34,6 +34,7 @@
 #define TOK_COPY 'C'
 #define TOK_EFFECT 'e'    /* FX.md */
 #define TOK_FXLOAD 'E'    /* Load Effect: fx/NN-*.lua from the host */
+#define TOK_BUMP 'b'      /* Bump [Cue n]: fire a cue's effects again; Pause = the current cue */
 #define TOK_WHEEL 'w' /* color wheel table in a type definition */
 #define TOK_DOT '.'
 #define TOK_SEP ' '
@@ -55,6 +56,7 @@
 #define KEY_RIGHT 0x108
 #define KEY_PAGE_FWD 0x109  /* Ctrl+F */
 #define KEY_PAGE_BACK 0x10a /* Ctrl+B */
+#define KEY_PAUSE 0x10b     /* Bump the current cue (immediate), next to PgUp/PgDn */
 #define KEY_F(n) (0x110 + (n)) /* F1..F12 */
 
 #endif

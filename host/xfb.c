@@ -202,7 +202,7 @@ int main(int argc, char **argv)
                     "usage: %s [--scale N] [--keys SCRIPT] [--shots DIR]\n"
                     "  --scale N      window scale (or PTC_SCALE=N)\n"
                     "  --keys SCRIPT  play keys after start: plain characters are typed; {Enter} {Esc} {Bksp}\n"
-                    "                 {PgUp} {PgDn} {Up} {Down} {F1}..{F12} {wait MS} {shot NAME} {quit}\n"
+                    "                 {PgUp} {PgDn} {Pause} {Up} {Down} {F1}..{F12} {wait MS} {shot NAME} {quit}\n"
                     "  --shots DIR    where {shot NAME} writes NAME.ppm (default .)\n",
                     argv[0]);
             return 2;
@@ -385,6 +385,7 @@ static int translate_key(XKeyEvent *ev)
     case XK_Escape: return KEY_ESC;
     case XK_Prior: return KEY_PGUP;
     case XK_Next: return KEY_PGDN;
+    case XK_Pause: return KEY_PAUSE;
     case XK_Up: return KEY_UP;
     case XK_Down: return KEY_DOWN;
     case XK_Left: return KEY_LEFT;
@@ -523,7 +524,7 @@ static int script_step(uint32_t now)
         int key;
     } names[] = {{"Enter", KEY_ENTER}, {"Esc", KEY_ESC},   {"Bksp", KEY_BKSP}, {"PgUp", KEY_PGUP},
                  {"PgDn", KEY_PGDN},   {"Up", KEY_UP},     {"Down", KEY_DOWN}, {"Left", KEY_LEFT},
-                 {"Right", KEY_RIGHT}};
+                 {"Right", KEY_RIGHT}, {"Pause", KEY_PAUSE}};
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (!strcmp(item, names[i].name))
         {

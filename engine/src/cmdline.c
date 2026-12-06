@@ -63,6 +63,8 @@ cl_action_t cmdline_key(cmdline_t *cl, show_engine_t *mirror, int key, uint32_t 
         return immediate(TOK_NEXT, out);
     if (key == KEY_PGUP)
         return immediate(TOK_PREV, out);
+    if (key == KEY_PAUSE)
+        return immediate(TOK_BUMP, out); /* "b": bump the current cue's effects */
 
     if (cl->state == CL_CONFIRM)
     {

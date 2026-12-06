@@ -563,6 +563,46 @@ void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms)
     e->fx_manual = 0;
 }
 
+uint32_t engine_fx_bump(show_engine_t *e, const cue_t *c, uint32_t *added)
+{
+    uint32_t now = e->now_ms, fired = 0, n_new = 0;
+    for (uint32_t r = 0; r < c->n_fx; r++)
+    {
+        const cue_fx_t *f = &c->fx[r];
+        if (f->slot < 1 || f->slot > MAX_FX || !e->fx[f->slot].ok || !f->n)
+            continue;
+        const fx_info_t *info = &e->fx[f->slot].info;
+        double v[FX_MAX_PARAMS];
+        for (uint32_t k = 0; k < FX_MAX_PARAMS; k++)
+            v[k] = k < info->n_params ? clamp_param(&info->param[k], f->params[k]) : 0;
+        fx_inst_t *x = 0;
+        for (uint32_t i = 0; i < e->n_fxi && !x; i++)
+        {
+            fx_inst_t *y = &e->fxi[i];
+            if (!y->stopping && y->slot == f->slot && y->n == f->n && same_chans(y->chans, f->chans, f->n))
+                x = y;
+        }
+        if (!x)
+        {
+            x = inst_insert(e, e->n_fxi, f->n);
+            if (!x)
+                break;
+            x->slot = f->slot;
+            memcpy(x->chans, f->chans, f->n * sizeof(uint16_t));
+            n_new++;
+        }
+        set_params(x, now, v);
+        x->start_ms = now;
+        x->failed = 0;
+        x->lvl_from = x->lvl_to = 1000;
+        x->lvl_start_ms = x->lvl_end_ms = now;
+        fired++;
+    }
+    if (added)
+        *added = n_new;
+    return fired;
+}
+
 /* ------------------------------------------------------------------ */
 /* tick                                                                 */
 /* ------------------------------------------------------------------ */

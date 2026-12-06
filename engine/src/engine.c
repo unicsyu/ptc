@@ -18,16 +18,8 @@ static void cue_free(cue_t *c)
 void engine_reset(show_engine_t *e)
 {
     /* keep the Lua state (a mirror resets on every sync); drop its scripts */
+    engine_fx_clear_all(e);
     struct fxvm *vm = e->vm;
-    e->vm = 0;
-    while (e->n_fxi)
-        engine_fx_stop(e, 0, e->fxi[0].chans, e->fxi[0].n, 0);
-    for (uint32_t s = 1; s <= MAX_FX; s++)
-        if (e->fx[s].src)
-            engine_fx_clear(e, s);
-    if (vm)
-        for (uint32_t s = 1; s <= MAX_FX; s++)
-            fxvm_unload(vm, s);
     for (uint32_t i = 1; i <= MAX_CHAN; i++)
         if (e->chan[i])
             kfree(e->chan[i]);

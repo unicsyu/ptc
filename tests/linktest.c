@@ -137,6 +137,33 @@ static cmd_status_t send(const char *line, uint8_t flags)
     return got.status;
 }
 
+/* Load Effect files for the test: 01 is a valid script longer than one
+ * link chunk, 02 doesn't compile, the rest don't exist */
+static int test_fx_read(uint32_t slot, char *file, uint32_t filesz, uint8_t **buf, uint32_t *len)
+{
+    static char src[2048];
+    if (slot == 1)
+    {
+        int n = snprintf(src, sizeof(src),
+                         "fx { name = 'level', writes = { dim = 'replace' }, params = { { 'level', 50, '%%', 0, 100 } } }\n"
+                         "function render(t, fix, p) for i, f in ipairs(fix) do f.dim = p.level end end\n");
+        while (n < 1500)
+            n += snprintf(src + n, sizeof(src) - n, "-- padding, so the script needs two LM_FXDEF chunks\n");
+        snprintf(file, filesz, "01-level.lua");
+    }
+    else if (slot == 2)
+    {
+        snprintf(src, sizeof(src), "fx { name = = 'x' }");
+        snprintf(file, filesz, "02-bad.lua");
+    }
+    else
+        return -1;
+    *len = strlen(src);
+    *buf = malloc(*len);
+    memcpy(*buf, src, *len);
+    return 0;
+}
+
 static int same_show(show_engine_t *a, show_engine_t *b)
 {
     static uint8_t x[1 << 17], y[1 << 17];
@@ -242,6 +269,41 @@ int main(void)
     run(20);
     CHECK(got.logs == logs + 1, "log frame");
 
+    /* effects: Load Effect sends the host's file; the mirror runs the same
+     * script from STATE and computes the same output */
+    cmd_io.fx_read = test_fx_read;
+    char err[CMD_MSG_LEN];
+    got.results = 0;
+    int fseq = linkhost_line(&lh, "E1", 0, err, sizeof(err));
+    run(300);
+    CHECK(fseq >= 0 && got.results == 1 && got.seq == fseq && got.status == CR_OK, "Load Effect: %s", got.msg);
+    CHECK(strstr(got.msg, "Effect 1 (level) loaded from 01-level.lua"), "Load Effect message: %s", got.msg);
+    CHECK(pi_eng.fx[1].ok && pi_eng.fx[1].len > LINK_STATE_CHUNK, "the Pi has the script (%u bytes, chunked)",
+          pi_eng.fx[1].len);
+    CHECK(mirror.fx[1].ok && mirror.fx[1].len == pi_eng.fx[1].len, "the mirror has it too");
+    CHECK(linkhost_line(&lh, "E9", 0, err, sizeof(err)) == -2 && strstr(err, "no fx/09-*.lua"),
+          "missing file is a local error: %s", err);
+    got.results = 0;
+    fseq = linkhost_line(&lh, "E2", 0, err, sizeof(err));
+    run(300);
+    CHECK(got.results == 1 && got.status == CR_ERROR && strstr(got.msg, "02-bad.lua:1:"), "compile error: %s",
+          got.msg);
+    CHECK(!pi_eng.fx[2].src, "a bad script is not loaded");
+
+    CHECK(send("c7e1 40", 0) == CR_OK, "start effect: %s", got.msg);
+    run(300);
+    CHECK(pi_eng.n_fxi == 1 && mirror.n_fxi == 1, "running on both: %u %u", pi_eng.n_fxi, mirror.n_fxi);
+    CHECK(pi_eng.dmx[300] == 102 && mirror.dmx[300] == 102, "same output: Pi %u, mirror %u", pi_eng.dmx[300],
+          mirror.dmx[300]);
+    CHECK(mirror.fxi[0].start_ms + 50 > pi_eng.fxi[0].start_ms && mirror.fxi[0].start_ms < pi_eng.fxi[0].start_ms + 50,
+          "same phase within the link delay: %u vs %u", mirror.fxi[0].start_ms, pi_eng.fxi[0].start_ms);
+    CHECK(send("c7eo", 0) == CR_OK, "stop effect");
+    run(300);
+    CHECK(pi_eng.dmx[300] == 0 && mirror.dmx[300] == 0 && mirror.n_fxi == 0, "stopped on both");
+    cmd_io.fx_read = 0;
+
+    engine_fx_free(&pi_eng);
+    engine_fx_free(&mirror);
     engine_reset(&pi_eng);
     engine_reset(&mirror);
     engine_reset(&local);

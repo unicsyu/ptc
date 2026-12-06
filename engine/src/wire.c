@@ -63,6 +63,28 @@ void r_bytes(rbuf_t *r, void *p, uint32_t n)
         b[i] = r_u8(r);
 }
 
+/* doubles travel as their IEEE-754 bits, so both sides get the same value */
+static void w_f64(wbuf_t *w, double v)
+{
+    uint32_t u[2];
+    memcpy(u, &v, 8);
+    w_u32(w, u[0]);
+    w_u32(w, u[1]);
+}
+
+static double r_f64(rbuf_t *r)
+{
+    uint32_t u[2];
+    u[0] = r_u32(r);
+    u[1] = r_u32(r);
+    double v;
+    memcpy(&v, u, 8);
+    return v;
+}
+
+static uint32_t elapsed(uint32_t now, uint32_t t) { return (int32_t)(now - t) > 0 ? now - t : 0; }
+static uint32_t remaining(uint32_t now, uint32_t t) { return (int32_t)(t - now) > 0 ? t - now : 0; }
+
 int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
 {
     wbuf_t w = {buf, cap, 0, 0};
@@ -153,12 +175,66 @@ int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
             w_u8(&w, c->vals[i].prop);
             w_u8(&w, c->vals[i].value);
         }
+        /* format 4: the cue's effects */
+        w_u16(&w, (uint16_t)c->n_fx);
+        for (uint32_t i = 0; i < c->n_fx; i++)
+        {
+            const cue_fx_t *f = &c->fx[i];
+            w_u8(&w, f->slot);
+            w_u16(&w, f->n);
+            for (uint32_t k = 0; k < f->n; k++)
+                w_u16(&w, f->chans[k]);
+            for (uint32_t k = 0; k < FX_MAX_PARAMS; k++)
+                w_f64(&w, f->params[k]);
+        }
+    }
+
+    /* format 4: effect definitions and running effects */
+    w_u8(&w, e->fx_manual);
+    uint8_t nd = 0;
+    for (uint32_t s = 1; s <= MAX_FX; s++)
+        nd += e->fx[s].src ? 1 : 0;
+    w_u8(&w, nd);
+    for (uint32_t s = 1; s <= MAX_FX; s++)
+    {
+        const fx_def_t *d = &e->fx[s];
+        if (!d->src)
+            continue;
+        uint32_t fl = strlen(d->file);
+        w_u8(&w, (uint8_t)s);
+        w_u8(&w, (uint8_t)fl);
+        w_bytes(&w, d->file, fl);
+        w_u16(&w, (uint16_t)d->len);
+        w_bytes(&w, d->src, d->len);
+    }
+    w_u16(&w, (uint16_t)e->n_fxi);
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+    {
+        const fx_inst_t *x = &e->fxi[i];
+        uint32_t now = e->now_ms;
+        w_u8(&w, x->slot);
+        w_u8(&w, (uint8_t)(x->stopping | (x->failed << 1)));
+        w_u16(&w, x->n);
+        for (uint32_t k = 0; k < x->n; k++)
+            w_u16(&w, x->chans[k]);
+        for (uint32_t k = 0; k < FX_MAX_PARAMS; k++)
+            w_f64(&w, x->params[k]);
+        for (uint32_t k = 0; k < FX_MAX_PARAMS; k++)
+            w_f64(&w, x->p_from[k]);
+        w_u32(&w, elapsed(now, x->p_start_ms));
+        w_u32(&w, remaining(now, x->p_end_ms));
+        w_u32(&w, elapsed(now, x->start_ms));
+        w_u16(&w, x->lvl_from);
+        w_u16(&w, x->lvl_to);
+        w_u32(&w, elapsed(now, x->lvl_start_ms));
+        w_u32(&w, remaining(now, x->lvl_end_ms));
     }
     return w.err ? -1 : (int)w.len;
 }
 
 static int fail(show_engine_t *e)
 {
+    engine_fx_free(e); /* scripts and the Lua state: nothing half-loaded stays */
     engine_reset(e);
     return -1;
 }
@@ -285,6 +361,86 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
             c->vals[k].chan = r_u16(&r);
             c->vals[k].prop = r_u8(&r);
             c->vals[k].value = r_u8(&r);
+        }
+        if (format < 4)
+            continue;
+        uint32_t nf = r_u16(&r);
+        if (nf > (len - r.pos) / 3)
+            return fail(e);
+        if (nf)
+        {
+            c->fx = (cue_fx_t *)kalloc(nf * sizeof(cue_fx_t));
+            if (!c->fx)
+                return fail(e);
+            memset(c->fx, 0, nf * sizeof(cue_fx_t));
+            c->n_fx = nf;
+        }
+        for (uint32_t k = 0; k < nf && !r.err; k++)
+        {
+            cue_fx_t *f = &c->fx[k];
+            f->slot = r_u8(&r);
+            f->n = r_u16(&r);
+            if (f->slot < 1 || f->slot > MAX_FX || f->n == 0 || f->n > MAX_CHAN || f->n > (len - r.pos) / 2)
+                return fail(e);
+            f->chans = (uint16_t *)kalloc(f->n * sizeof(uint16_t));
+            if (!f->chans)
+                return fail(e);
+            for (uint32_t j = 0; j < f->n; j++)
+                f->chans[j] = r_u16(&r);
+            for (uint32_t j = 0; j < FX_MAX_PARAMS; j++)
+                f->params[j] = r_f64(&r);
+        }
+    }
+
+    if (format >= 4)
+    {
+        e->fx_manual = r_u8(&r);
+        uint32_t nd = r_u8(&r);
+        for (uint32_t i = 0; i < nd && !r.err; i++)
+        {
+            uint32_t s = r_u8(&r), fl = r_u8(&r);
+            char file[FX_FILE_LEN];
+            if (s < 1 || s > MAX_FX || fl >= sizeof(file) || e->fx[s].src)
+                return fail(e);
+            r_bytes(&r, file, fl);
+            file[fl] = 0;
+            uint32_t sl = r_u16(&r);
+            if (r.err || sl > FX_SRC_MAX || sl > len - r.pos)
+                return fail(e);
+            /* a script that doesn't compile here is kept (ok = 0), not an error */
+            engine_fx_store(e, s, file, (const char *)buf + r.pos, sl);
+            if (!e->fx[s].src)
+                return fail(e); /* out of memory */
+            r.pos += sl;
+        }
+        uint32_t ni = r_u16(&r);
+        if (ni > MAX_FX_INST)
+            return fail(e);
+        for (uint32_t i = 0; i < ni && !r.err; i++)
+        {
+            uint32_t slot = r_u8(&r), flags = r_u8(&r), cn = r_u16(&r);
+            if (cn > (len - r.pos) / 2)
+                return fail(e);
+            fx_inst_t *x = engine_fx_append(e, slot, cn);
+            if (!x)
+                return fail(e);
+            x->stopping = flags & 1;
+            x->failed = (flags >> 1) & 1;
+            for (uint32_t k = 0; k < cn; k++)
+                x->chans[k] = r_u16(&r);
+            for (uint32_t k = 0; k < FX_MAX_PARAMS; k++)
+                x->params[k] = r_f64(&r);
+            for (uint32_t k = 0; k < FX_MAX_PARAMS; k++)
+                x->p_from[k] = r_f64(&r);
+            x->p_start_ms = now - r_u32(&r);
+            x->p_end_ms = now + r_u32(&r);
+            x->start_ms = now - r_u32(&r);
+            x->lvl_from = r_u16(&r);
+            x->lvl_to = r_u16(&r);
+            x->lvl_start_ms = now - r_u32(&r);
+            x->lvl_end_ms = now + r_u32(&r);
+            if (x->lvl_from > 1000 || x->lvl_to > 1000)
+                return fail(e);
         }
     }
     if (r.err || r.pos != len)

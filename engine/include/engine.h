@@ -219,6 +219,12 @@ void engine_unpatch(show_engine_t *e, uint32_t chan);
 int engine_fx_define(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len, char *err,
                      uint32_t errsz);
 void engine_fx_clear(show_engine_t *e, uint32_t slot); // empty the slot, stop its effects
+/* Like engine_fx_define, but a script that fails to compile is still kept
+ * (ok = 0), as when loading a show file. -1 if it didn't compile. */
+int engine_fx_store(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len);
+/* An empty instance of slot on n channels at the end of the stack, for
+ * wire.c to fill. NULL if full. */
+fx_inst_t *engine_fx_append(show_engine_t *e, uint32_t slot, uint32_t n);
 /* Start slot on chans (in order). params[k] is used where bit k of `given` is
  * set; the others keep the running instance's value, or the default. -1 if
  * the slot isn't defined. */
@@ -234,6 +240,7 @@ void engine_cue_fx_free(cue_t *c);
 int engine_cue_fx_copy(cue_t *dst, const cue_t *src); // -1 on OOM, dst unchanged
 /* parameters of x at now (mid-fade values) */
 void engine_fx_params(const fx_inst_t *x, uint32_t now, double *out);
+void engine_fx_clear_all(show_engine_t *e); // drop definitions and instances, keep the Lua state
 void engine_fx_free(show_engine_t *e); // drop definitions, instances and the Lua state
 uint8_t engine_out(const device_t *d, prop_t p); // what goes to DMX: fx value or val
 

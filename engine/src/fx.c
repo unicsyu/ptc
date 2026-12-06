@@ -279,8 +279,33 @@ void engine_fx_stop(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint
 /* definitions                                                          */
 /* ------------------------------------------------------------------ */
 
+static int define(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len, char *err,
+                  uint32_t errsz, int keep_bad);
+
 int engine_fx_define(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len, char *err,
                      uint32_t errsz)
+{
+    return define(e, slot, file, src, len, err, errsz, 0);
+}
+
+int engine_fx_store(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len)
+{
+    char err[FX_ERR_LEN];
+    return define(e, slot, file, src, len, err, sizeof(err), 1);
+}
+
+fx_inst_t *engine_fx_append(show_engine_t *e, uint32_t slot, uint32_t n)
+{
+    if (slot < 1 || slot > MAX_FX || !n || n > MAX_CHAN)
+        return 0;
+    fx_inst_t *x = inst_insert(e, e->n_fxi, n);
+    if (x)
+        x->slot = (uint8_t)slot;
+    return x;
+}
+
+static int define(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len, char *err,
+                  uint32_t errsz, int keep_bad)
 {
     if (slot < 1 || slot > MAX_FX)
     {
@@ -299,7 +324,8 @@ int engine_fx_define(show_engine_t *e, uint32_t slot, const char *file, const ch
         return -1;
     }
     fx_info_t info;
-    if (fxvm_load(vm, slot, file, src, len, &info, err, errsz))
+    int bad = fxvm_load(vm, slot, file, src, len, &info, err, errsz) != 0;
+    if (bad && !keep_bad)
         return -1;
     char *copy = (char *)kalloc(len + 1);
     if (!copy)
@@ -316,6 +342,15 @@ int engine_fx_define(show_engine_t *e, uint32_t slot, const char *file, const ch
     d->src = copy;
     d->len = len;
     copy_str(d->file, sizeof(d->file), file);
+    if (bad)
+    {
+        /* kept so it is saved and can be fixed; nothing runs it */
+        d->ok = 0;
+        memset(&d->info, 0, sizeof(d->info));
+        if (e->vm)
+            fxvm_unload(e->vm, slot);
+        return -1;
+    }
     d->ok = 1;
     d->info = info;
 
@@ -352,13 +387,18 @@ void engine_fx_clear(show_engine_t *e, uint32_t slot)
         fxvm_unload(e->vm, slot);
 }
 
-void engine_fx_free(show_engine_t *e)
+void engine_fx_clear_all(show_engine_t *e)
 {
-    while (e->n_fxi)
+    while (e->n_fxi) /* every instance, fading out or not */
         inst_remove(e, e->n_fxi - 1);
     for (uint32_t s = 1; s <= MAX_FX; s++)
         if (e->fx[s].src)
             engine_fx_clear(e, s);
+}
+
+void engine_fx_free(show_engine_t *e)
+{
+    engine_fx_clear_all(e);
     if (e->vm)
         fxvm_close(e->vm);
     e->vm = 0;

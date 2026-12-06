@@ -184,3 +184,11 @@ p c1t2e2 10
 ~ 40
 ? dmx 1 128
 ? chan 1 at 128
+
+# reset (as on every mirror sync) while an effect is fading out
+> c1e1 100
+> c1eoT1
+~ 100
+? fx 1
+reset
+? fx 0

@@ -20,6 +20,7 @@
 #include <libgen.h>
 
 #include "ptclink.h"
+#include "showdir.h"
 #include "engine.h"
 #include "wire.h"
 
@@ -79,7 +80,13 @@ static int run_cmd(const char *line, uint8_t flags, int yes)
 {
     have_result = 0;
     uint32_t t0 = ptclink_now_ms();
-    result_seq = linkhost_cmd(&pl.lh, line, flags);
+    char err[CMD_MSG_LEN];
+    result_seq = linkhost_line(&pl.lh, line, flags, err, sizeof(err)); /* Load Effect sends the file */
+    if (result_seq == -2)
+    {
+        printf("%-24s -> error: %s\n", line, err);
+        return -1;
+    }
     if (result_seq < 0 || !wait_for(&have_result, 2000))
     {
         printf("%-24s -> no reply\n", line);
@@ -133,10 +140,12 @@ int main(int argc, char **argv)
 
     engine_init(&mirror);
     ptclink_init(&pl, (link_host_cb_t){on_result, on_state, on_live, 0, 0}, 0, "pi.log");
+    char repo[600];
+    repo_dir(repo, sizeof(repo));
+    showdir_init(repo);
+    showdir_install(); /* Load Effect reads <repo>/fx/ */
     if (boot)
     {
-        char repo[600];
-        repo_dir(repo, sizeof(repo));
         ptclink_boot(&pl, repo);
         while (pl.state == PL_BOOTING)
             pump(50);

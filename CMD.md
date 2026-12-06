@@ -207,7 +207,7 @@ Effects are Lua scripts; the format, blending and stacking are in `FX.md`.
 - `Effect Out` stops every effect on the channels; `Effect n Out` only effect n. `Time t` fades out.
 - A script error, or more than 10,000 Lua instructions in one frame, stops that effect only. Its channels return to their cue/manual values.
 - Effects never change the stored values: the Live values, cues and Copy Chan see the values under the effects.
-- Not yet: effects in show files and over the link (so online, `Load Effect` reports that it runs on the host).
+- Show files and the link carry the effects (wire format 4): definitions with their script text, running effects, and the effects in cues. Connected, `Load Effect` reads the file on the host and sends the text to the Pi (`LM_FXDEF`), which compiles it and answers like any command. The host mirror runs the same scripts, so its view matches the stage.
 
 ### Files
 `Save n` / `Load n` use numbered show slots 1–99 (`SHOWn.PTC`, the show in `wire.h` format).

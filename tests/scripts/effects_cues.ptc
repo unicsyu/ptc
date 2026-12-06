@@ -133,3 +133,20 @@
 ? dmx 2 230
 
 ? roundtrip
+
+# Save / Load keeps definitions, running effects and the cues' effects
+> s7
+= ok
+> c1t4eo
+> g3T0
+~ 40
+? fx 0
+>! S7
+= ok
+? fx 2
+~ 40
+? dmx 2 230
+> g4T0
+~ 40
+? dmx 1 179
+? roundtrip

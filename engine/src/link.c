@@ -2,6 +2,8 @@
 #include "wire.h"
 #include "sb.h"
 #include "crc32.h"
+#include "keys.h"
+#include "mem.h"
 
 /* ---- little-endian helpers ---- */
 
@@ -208,6 +210,7 @@ static void handle_upload(link_pi_t *lp, const link_frame_t *f)
     engine_init(&check);
     check.now_ms = lp->e->now_ms;
     int ok = engine_deserialize(&check, lp->upload_buf, total) == 0;
+    engine_fx_free(&check); /* its Lua state too */
     engine_reset(&check);
     if (ok)
     {
@@ -217,6 +220,58 @@ static void handle_upload(link_pi_t *lp, const link_frame_t *f)
         lp->state_dirty = 1;
     }
     hold_result(lp, f->seq, ok ? CR_OK : CR_ERROR, ok ? "show uploaded" : "upload rejected: bad show data");
+}
+
+/* Load Effect from the host: assemble, compile, answer like a command */
+static void handle_fxdef(link_pi_t *lp, const link_frame_t *f)
+{
+    static uint8_t buf[2 + FX_FILE_LEN + FX_SRC_MAX];
+    if (f->len < 8)
+        return;
+    uint32_t total = get32(f->payload), off = get32(f->payload + 4), n = f->len - 8u;
+    if (off == 0)
+    {
+        lp->fxdef_total = total;
+        lp->fxdef_got = 0;
+    }
+    if (total != lp->fxdef_total || off != lp->fxdef_got || total > sizeof(buf) || off + n > total)
+    {
+        lp->fxdef_got = 0xFFFFFFFFu;
+        if (off + n >= total)
+            hold_result(lp, f->seq, CR_ERROR, total > sizeof(buf) ? "script too long (over 4096 bytes)"
+                                                                  : "Load Effect broken (lost frame); try again");
+        return;
+    }
+    memcpy(buf + off, f->payload + 8, n);
+    lp->fxdef_got += n;
+    if (lp->fxdef_got < total)
+        return;
+
+    uint32_t slot = buf[0], fl = buf[1];
+    char file[FX_FILE_LEN], err[FX_ERR_LEN];
+    if (total < 2 || fl >= sizeof(file) || 2 + fl > total)
+    {
+        hold_result(lp, f->seq, CR_ERROR, "bad Load Effect frame");
+        return;
+    }
+    memcpy(file, buf + 2, fl);
+    file[fl] = 0;
+    if (engine_fx_define(lp->e, slot, file, (const char *)buf + 2 + fl, total - 2 - fl, err, sizeof(err)) < 0)
+    {
+        hold_result(lp, f->seq, CR_ERROR, err);
+        return;
+    }
+    lp->e->version++;
+    lp->state_dirty = 1;
+    sb_t sb;
+    sb_init(&sb, err, sizeof(err));
+    sb_puts(&sb, "Effect ");
+    sb_putu(&sb, slot);
+    sb_puts(&sb, " (");
+    sb_puts(&sb, lp->e->fx[slot].info.name);
+    sb_puts(&sb, ") loaded from ");
+    sb_puts(&sb, file);
+    hold_result(lp, f->seq, CR_OK, err);
 }
 
 void linkpi_rx(link_pi_t *lp, const uint8_t *bytes, uint32_t n)
@@ -234,6 +289,7 @@ void linkpi_rx(link_pi_t *lp, const uint8_t *bytes, uint32_t n)
         case LM_CMD: handle_cmd(lp, &f); break;
         case LM_STATE_REQ: lp->state_dirty = 1; break;
         case LM_UPLOAD: handle_upload(lp, &f); break;
+        case LM_FXDEF: handle_fxdef(lp, &f); break;
         case LM_PING:
         {
             uint8_t p[12];
@@ -437,4 +493,61 @@ int linkhost_upload(link_host_t *lh, const uint8_t *buf, uint32_t len)
         off += n;
     } while (off < len);
     return seq;
+}
+
+/* chunked send of one blob under `type` (u32 total, u32 offset, bytes) */
+static int host_send_chunked(link_host_t *lh, uint8_t type, const uint8_t *buf, uint32_t len)
+{
+    static uint8_t p[8 + LINK_STATE_CHUNK];
+    int seq = -1;
+    uint32_t off = 0;
+    do
+    {
+        uint32_t n = len - off > LINK_STATE_CHUNK ? LINK_STATE_CHUNK : len - off;
+        put32(p, len);
+        put32(p + 4, off);
+        memcpy(p + 8, buf + off, n);
+        seq = host_send(lh, type, p, 8 + n);
+        if (seq < 0)
+            return -1;
+        off += n;
+    } while (off < len);
+    return seq;
+}
+
+int linkhost_line(link_host_t *lh, const char *line, uint8_t flags, char *err, uint32_t errsz)
+{
+    if (line[0] != TOK_FXLOAD)
+        return linkhost_cmd(lh, line, flags);
+    uint32_t slot = 0;
+    for (const char *s = line + 1; *s >= '0' && *s <= '9'; s++)
+        slot = slot * 10 + (uint32_t)(*s - '0');
+    char file[FX_FILE_LEN];
+    uint8_t *src = 0;
+    uint32_t len = 0;
+    sb_t sb;
+    sb_init(&sb, err, errsz);
+    if (slot < 1 || slot > MAX_FX || !cmd_io.fx_read || cmd_io.fx_read(slot, file, sizeof(file), &src, &len) < 0)
+    {
+        sb_puts(&sb, "no fx/");
+        if (slot < 10)
+            sb_putc(&sb, '0');
+        sb_putu(&sb, slot);
+        sb_puts(&sb, "-*.lua");
+        return -2;
+    }
+    if (len > FX_SRC_MAX)
+    {
+        kfree(src);
+        sb_puts(&sb, "script too long (over 4096 bytes)");
+        return -2;
+    }
+    static uint8_t blob[2 + FX_FILE_LEN + FX_SRC_MAX];
+    uint32_t fl = strlen(file);
+    blob[0] = (uint8_t)slot;
+    blob[1] = (uint8_t)fl;
+    memcpy(blob + 2, file, fl);
+    memcpy(blob + 2 + fl, src, len);
+    kfree(src);
+    return host_send_chunked(lh, LM_FXDEF, blob, 2 + fl + len);
 }

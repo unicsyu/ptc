@@ -412,7 +412,13 @@ static void execute(const char *line, uint32_t flags, int immediate)
     if (online())
     {
         uint8_t lf = (flags & CMD_CONFIRMED ? LINK_CMD_CONFIRMED : 0) | (immediate ? LINK_CMD_IMMEDIATE : 0);
-        int seq = linkhost_cmd(&pl.lh, line, lf);
+        char err[CMD_MSG_LEN];
+        int seq = linkhost_line(&pl.lh, line, lf, err, sizeof(err)); /* Load Effect sends the file */
+        if (seq == -2)
+        {
+            cmdline_reply(&cmdline, &engine, CR_ERROR, err);
+            return;
+        }
         snprintf(sent_line, sizeof(sent_line), "%s", immediate ? "" : line);
         if (immediate)
             imm_seq = seq;

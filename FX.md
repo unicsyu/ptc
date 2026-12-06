@@ -3,7 +3,8 @@
 Status: the engine (§3, §5, §7), the command line (§4) and cues (§6) are implemented:
 `engine/src/fx.c`, `lua/port/fxvm.c`, `engine/src/cmd.c`; tests in `tests/fxtest.c`,
 `tests/scripts/effects.ptc` and `tests/scripts/effects_cues.ptc`. Example effects are in `fx/`.
-The wire format (§8) and the screen (§9) are next. Questions are marked **Q1**, **Q2**, … and their answers (2026-12-06) are in §10.
+The wire format and the link (§8) are implemented too (`engine/src/wire.c`, `LM_FXDEF` in
+`engine/src/link.c`), and checked on the Pi. The screen (§9) is next. Questions are marked **Q1**, **Q2**, … and their answers (2026-12-06) are in §10.
 
 ## 1. Goals
 

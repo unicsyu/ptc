@@ -1544,6 +1544,7 @@ static void do_load(ctx_t *x)
         kfree(buf);
         return;
     }
+    engine_fx_free(&check); /* its Lua state too */
     engine_reset(&check);
     uint32_t version = e->version; /* keep counting up, so mirrors notice the change */
     engine_deserialize(e, buf, len);

@@ -27,6 +27,8 @@ typedef enum
     LM_PING = 0x02,      /* (empty) */
     LM_STATE_REQ = 0x03, /* (empty) */
     LM_UPLOAD = 0x04,    /* u32 total, u32 offset, bytes: replaces the Pi's show (F20) */
+    LM_FXDEF = 0x05,     /* u32 total, u32 offset, bytes of { u8 slot u8 file_len file script }:
+                            Load Effect (the host reads fx/, the Pi compiles); one RESULT */
     /* Pi -> host */
     LM_RESULT = 0x81, /* u8 status, u32 version, msg */
     LM_STATE = 0x82,  /* u32 version, u32 total, u32 offset, bytes (wire.h format) */
@@ -93,6 +95,7 @@ typedef struct
     char result_msg[CMD_MSG_LEN];
 
     uint32_t upload_total, upload_got;
+    uint32_t fxdef_total, fxdef_got; /* LM_FXDEF being assembled */
     uint32_t dmx_hz, uptime_ms; /* filled by the platform, reported in PONG */
 } link_pi_t;
 
@@ -138,5 +141,10 @@ int linkhost_state_req(link_host_t *lh);
 /* Sends the whole show in chunks; the Pi answers with one RESULT for the last
  * chunk's seq (returned). */
 int linkhost_upload(link_host_t *lh, const uint8_t *buf, uint32_t len);
+/* Sends a command line. Load Effect (E n) is special: the host reads the file
+ * through cmd_io.fx_read and sends its text (LM_FXDEF), since the Pi has no
+ * fx/ folder. Returns the seq to wait for, -1 if the transport had no room,
+ * or -2 with a message in err if the file couldn't be read. */
+int linkhost_line(link_host_t *lh, const char *line, uint8_t flags, char *err, uint32_t errsz);
 
 #endif

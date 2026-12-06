@@ -15,11 +15,20 @@
  *   u16 n_chans   { u16 chan u16 type u16 address u8 val[PROP_COUNT] u8 manual u8 fading
  *                   { u8 start u8 target u32 elapsed_ms u32 remaining_ms } per fading prop }
  *   u16 n_sel     { u16 chan }
- *   u32 n_cues    { u32 number u32 time_ms u32 n_vals { u16 chan u8 prop u8 value } }
+ *   u32 n_cues    { u32 number u32 time_ms u32 n_vals { u16 chan u8 prop u8 value }
+ *                   u16 n_fx { u8 slot u16 n u16 chan[n] f64 params[8] } }      (format 4)
+ * format 4 (effects, FX.md):
+ *   u8 fx_manual
+ *   u8 n_defs     { u8 slot u8 file_len file[file_len] u16 src_len src[src_len] }
+ *   u16 n_inst    { u8 slot u8 flags(1 stopping, 2 failed) u16 n u16 chan[n]
+ *                   f64 params[8] f64 p_from[8] u32 p_elapsed u32 p_remaining
+ *                   u32 start_elapsed u16 lvl_from u16 lvl_to u32 lvl_elapsed u32 lvl_remaining }
+ *   f64 = the IEEE-754 bits as two u32, low word first. Times are relative to
+ *   the sender's clock, like fades. Scripts are compiled again on receive.
  */
 #include "engine.h"
 
-#define WIRE_FORMAT 3 /* 2 (no wheel table) is still read */
+#define WIRE_FORMAT 4 /* 2 (no wheel table) and 3 (no effects) are still read */
 
 typedef struct
 {

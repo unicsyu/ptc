@@ -1,0 +1,135 @@
+# Effects in cues (FX.md §6): Record/Update snapshot the running effects with
+# their parameters; Goto keeps effects that continue (same definition, same
+# channels) and fades their parameters, fades in new ones and fades out the rest.
+
+> p1c1a1
+> pc1t4 1a1
+> E1
+> E2
+
+# cue 1: level 40 on 1-4
+> c1t4e1 40
+? modified 1
+> rq1T0
+= ok
+? modified 0
+? current 1
+
+# stopping it by hand marks the cue modified
+> c1t4eo
+? modified 1
+~ 40
+? dmx 1 0
+? fx 0
+
+# Goto brings it back
+> g1T0
+= ok
+? modified 0
+? fx 1
+~ 40
+? dmx 1 102
+
+# cue 2: same channels, level 80, 2 s
+> e1 80
+> rq2T2
+~ 40
+? dmx 1 204
+
+# 2 -> 1: the same instance keeps running, the level fades 80 -> 40 over cue 1's 0 s
+> g1
+~ 40
+? fx 1
+? dmx 1 102
+
+# 1 -> 2 over 2 s: half way at 1 s = 60 %
+> g2
+? fx 1
+~ 1000
+? dmx 1 153
+~ 1100
+? dmx 1 204
+? fx 1
+
+# Time on a running effect fades its parameters
+> c1t4e1 . T1
+> c1t4e1 40T1
+~ 500
+? dmx 1 153
+~ 600
+? dmx 1 102
+
+# cue 3: no effects (1 s); 2 -> 3 fades the effect out
+> c1t4eo
+> rq3T1
+? fx 0
+> g2T0
+~ 40
+? dmx 1 204
+> g3
+~ 500
+? dmx 1 102
+~ 600
+? dmx 1 0
+? fx 0
+
+# cue 4: level 50 on 1-2 and plus 10 on 1 (stacked, in order)
+> c1t2e1 50
+> c1e2 10
+> rq4T0
+~ 40
+? dmx 1 153
+? dmx 2 128
+? dmx 3 0
+
+# 2 -> 4: different channels, so the 1-4 effect stops and cue 4's two start
+> g2T0
+~ 40
+? dmx 3 204
+> g4T0
+~ 40
+? fx 2
+? dmx 1 153
+? dmx 3 0
+
+# Update keeps the time and re-snapshots the effects
+> c1e2 20
+? modified 1
+> uq4
+= ok
+? modified 0
+> g3T0
+~ 40
+? dmx 1 0
+> g4T0
+~ 40
+? dmx 1 179
+
+# Copy Cue copies the effects
+> Cq4q5
+> g3T0
+~ 40
+> g5T0
+~ 40
+? dmx 1 179
+? fx 2
+
+# Next/Prev use the same path
+> g3T0
+~ 40
+> >
+~ 3000
+? current 4
+? dmx 1 179
+
+# a cue's effect is recorded with its target parameters, not mid-fade
+> c1t2e1 90T10
+~ 1000
+> rq6T0
+> g3T0
+~ 40
+> g6T0
+~ 40
+? dmx 2 230
+
+? roundtrip

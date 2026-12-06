@@ -23,7 +23,8 @@
  *   ? sel C...        exact selection, in order (empty = none)
  *   ? roundtrip       serialize -> deserialize -> serialize gives identical bytes
  *   ? version> N      engine version is above N
- *   ? fx N            number of running effects
+ *   ? modified 0|1    the current cue is modified (manual values or effects)
+ *   ? fx N            number of running effects (including ones fading out)
  *   ? fxmsg text      the last effect error contains text
  * Save / Load use in-memory slots, cleared per file. Load Effect reads
  * <script's directory>/fx/NN-*.lua.
@@ -286,6 +287,12 @@ static void check(char *arg)
                 printf(" %u", eng.sel[i]);
             printf("\n");
         }
+    }
+    else if (!strcmp(what, "modified"))
+    {
+        int want = atoi(rest);
+        if (engine_is_modified(&eng) != want)
+            FAIL("modified %d, want %d", engine_is_modified(&eng), want);
     }
     else if (!strcmp(what, "fx"))
     {

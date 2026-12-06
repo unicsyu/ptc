@@ -173,7 +173,13 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` �
 - **Move Cue a b** renumbers a cue and keeps the list sorted. Moving onto an existing cue asks for confirmation.
 - **Copy Cue a Cue b** duplicates cue a (its values and time) as cue b. Copying onto an existing cue asks for confirmation. Live output and the current cue do not change.
 - **Delete Cue n** removes it. If n is the current cue, the current cue resets to none (E37).
-- While any manual flag is set, the current cue is shown as *modified*.
+- While any manual flag is set, or an effect was started or stopped by hand since the last Record/Update/Goto, the current cue is shown as *modified*.
+- **Effects in cues** (FX.md §6): Record and Update also store the running effects (definition, channels in order, parameters; a parameter mid-fade is stored at its target). Copy Cue copies them.
+  Goto, Next and Prev, over the cue time:
+  - an effect the cue has that already runs on exactly the same channels keeps running (same phase), and its parameters fade to the cue's;
+  - the cue's other effects start, fading in;
+  - running effects the cue doesn't have fade out. A cue without effects stops them all.
+  - An effect whose definition is no longer loaded is skipped.
 
 ### Patch
 - A type is the source of truth. A fixture stores only `{type, address}`, so editing a type takes effect live (E9).
@@ -197,11 +203,11 @@ Effects are Lua scripts; the format, blending and stacking are in `FX.md`.
   - Parameters left out keep their current value on a running effect, or take the default. A lone `.` keeps a parameter and moves on to the next one. Values outside the script's min/max are clamped, with a warning.
   - On exactly the channels it already runs on, the effect keeps running (same phase) with the new parameters. On some of them, those channels move to a new run of the effect, which starts from its current parameters.
   - Effects on the same property stack in the order they were started. Unpatched channels are skipped.
-  - `Time t` fades the effect in.
+  - `Time t` fades the effect in. On a running effect (same channels), it fades the parameters to their new values instead.
 - `Effect Out` stops every effect on the channels; `Effect n Out` only effect n. `Time t` fades out.
 - A script error, or more than 10,000 Lua instructions in one frame, stops that effect only. Its channels return to their cue/manual values.
 - Effects never change the stored values: the Live values, cues and Copy Chan see the values under the effects.
-- Not yet: effects in cues, show files and over the link (so online, `Load Effect` reports that it runs on the host).
+- Not yet: effects in show files and over the link (so online, `Load Effect` reports that it runs on the host).
 
 ### Files
 `Save n` / `Load n` use numbered show slots 1–99 (`SHOWn.PTC`, the show in `wire.h` format).

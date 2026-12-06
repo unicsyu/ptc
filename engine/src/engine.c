@@ -11,6 +11,7 @@ static void cue_free(cue_t *c)
 {
     if (c->vals)
         kfree(c->vals);
+    engine_cue_fx_free(c);
     kfree(c);
 }
 
@@ -228,6 +229,8 @@ uint32_t engine_cue_count(show_engine_t *e)
 
 int engine_is_modified(const show_engine_t *e)
 {
+    if (e->fx_manual)
+        return 1;
     for (uint32_t c = 1; c <= MAX_CHAN; c++)
         if (e->chan[c] && e->chan[c]->manual)
             return 1;
@@ -347,9 +350,10 @@ int engine_record(show_engine_t *e, uint32_t number, uint32_t time_ms)
         insert_sorted(e, c);
     }
     c->time_ms = time_ms;
-    if (snapshot(e, c) < 0)
+    if (snapshot(e, c) < 0 || engine_fx_snapshot(e, c) < 0)
         return -1;
     clear_manual(e);
+    e->fx_manual = 0;
     e->current_cue = number;
     return 0;
 }
@@ -375,6 +379,7 @@ void engine_goto(show_engine_t *e, cue_t *cue, uint32_t time_ms)
             continue;
         engine_set_prop(e, v->chan, (prop_t)v->prop, v->value, time_ms, 0);
     }
+    engine_fx_goto(e, cue, time_ms);
     e->current_cue = cue->number;
 }
 
@@ -433,6 +438,12 @@ int engine_copy_cue(show_engine_t *e, uint32_t from, uint32_t to)
         memset(dst, 0, sizeof(*dst));
         dst->number = to;
         insert_sorted(e, dst);
+    }
+    if (engine_cue_fx_copy(dst, src) < 0)
+    {
+        if (vals)
+            kfree(vals);
+        return -1;
     }
     if (dst->vals)
         kfree(dst->vals);

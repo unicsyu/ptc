@@ -1656,7 +1656,10 @@ static void do_effect(ctx_t *x)
             c_warn(x, x->tmp);
         }
         if (x->exec)
+        {
             engine_fx_stop(e, slot, chans, n, fade);
+            e->fx_manual = 1;
+        }
         return;
     }
 
@@ -1732,6 +1735,8 @@ static void do_effect(ctx_t *x)
 
     if (x->exec && engine_fx_start(e, slot, list, m, cmd.fx_p, cmd.fx_given, fade) < 0)
         c_error(x, "too many effects running (64 at most)");
+    else if (x->exec)
+        e->fx_manual = 1;
 }
 
 static void do_fx_load(ctx_t *x)

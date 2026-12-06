@@ -122,7 +122,9 @@ typedef struct
     uint16_t n;
     uint16_t *chans;  // in selection order
     fx_fix_t *fix;    // scratch for render, n entries
-    double params[FX_MAX_PARAMS];
+    double params[FX_MAX_PARAMS]; // target values
+    double p_from[FX_MAX_PARAMS]; // values when the parameter fade began
+    uint32_t p_start_ms, p_end_ms; // parameter fade (Goto, Time on a running effect)
     uint32_t start_ms; // t = 0
     uint16_t lvl_from, lvl_to; // fade-in/out level, 0..1000
     uint32_t lvl_start_ms, lvl_end_ms;
@@ -135,12 +137,24 @@ typedef struct
     uint8_t value;
 } cue_val_t;
 
+/* An effect recorded in a cue (FX.md §6): which definition, on which
+ * channels (in order), with which parameters. */
+typedef struct
+{
+    uint8_t slot;
+    uint16_t n;
+    uint16_t *chans;
+    double params[FX_MAX_PARAMS];
+} cue_fx_t;
+
 typedef struct
 {
     uint32_t number;
     uint32_t time_ms;
     uint32_t n_vals;
     cue_val_t *vals; // sorted by (chan, prop)
+    uint32_t n_fx;
+    cue_fx_t *fx; // effects running when recorded, in start order
     struct list_head list;
 } cue_t;
 
@@ -162,6 +176,7 @@ typedef struct show_engine
     struct fxvm *vm;              // created on the first definition
     uint32_t fx_last_ms;
     uint8_t fx_ran;               // fx_last_ms is valid
+    uint8_t fx_manual;            // effects started/stopped by hand since the last cue
     char fx_msg[FX_ERR_LEN];      // last effect error, for the status line
     uint32_t fx_msg_seq;          // bumped with each new message
 } show_engine_t;
@@ -212,6 +227,13 @@ int engine_fx_start(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint
 /* Stop slot (0 = every effect) on chans, fading out over fade_ms. */
 void engine_fx_stop(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint32_t n, uint32_t fade_ms);
 void engine_fx_tick(show_engine_t *e); // called by engine_tick
+/* cues: snapshot the running effects into c / play c's effects over time_ms */
+int engine_fx_snapshot(show_engine_t *e, cue_t *c);
+void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms);
+void engine_cue_fx_free(cue_t *c);
+int engine_cue_fx_copy(cue_t *dst, const cue_t *src); // -1 on OOM, dst unchanged
+/* parameters of x at now (mid-fade values) */
+void engine_fx_params(const fx_inst_t *x, uint32_t now, double *out);
 void engine_fx_free(show_engine_t *e); // drop definitions, instances and the Lua state
 uint8_t engine_out(const device_t *d, prop_t p); // what goes to DMX: fx value or val
 

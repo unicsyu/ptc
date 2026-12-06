@@ -870,3 +870,15 @@ Asked for in chat: `C` = Copy, as `Copy Cue 1 Cue 3` and `Copy Chan 1 Chan 3`. S
 - **Copy Chan** copies live values only (what the source is at, or fading to), not the channel's values inside recorded cues. Record or Update afterwards to keep them. The result is manual and instant; `Time` is not accepted.
 - The target may be a list (`Cc1c3t5`); the source is one channel. Only properties both fixtures have are copied, so copying a par onto a mover gives it the dimmer and color but leaves pan/tilt alone.
 - Pan/tilt copy as degrees, not raw 0–255, because types can have different ranges.
+
+---
+
+# FX: first decisions (2026-12-06)
+
+Asked in chat on the `FX.md` draft. The answers, as recorded in `FX.md` §10:
+- **Units:** % and degrees, the command line's units.
+- **Pure render first.** Side effects (memory between frames) may be useful; they are deferred, with a plan in `FX.md` §12 (fixed-rate `step()` on both sides).
+- **Effect parameters are part of the cue.** Recorded with the instances; Goto fades them.
+- **Overlap is allowed:** effects on the same property of a channel stack in start order.
+- **Keeping a parameter:** a lone `.` keeps its current value (`e1 . 80`).
+- Still open: blend modes (Q2), keys (Q7), chase order beyond selection order (Q8).

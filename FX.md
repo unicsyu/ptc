@@ -1,7 +1,8 @@
 # PTC effects (FX): Lua interface and definitions
 
 Status: **draft for discussion**. Nothing here is implemented yet except the Lua runtime itself
-(`lua/`, see `lua/README.md`). Open questions are marked **Q1**, **Q2**, … and collected in §10.
+(`lua/`, see `lua/README.md`). Questions are marked **Q1**, **Q2**, … and collected in §10, with
+the answers decided so far (2026-12-06).
 
 ## 1. Goals
 
@@ -85,14 +86,17 @@ Called once per FX tick for each running instance.
 `#fix` is the number of channels; `i` in `ipairs(fix)` is the position (1-based), which is what
 "spread" and chases use.
 
-**Units are the command line's** (**Q1**): dim/focus/colors 0–100 (%), pan/tilt in degrees within
+**Units are the command line's** (Q1, decided): dim/focus/colors 0–100 (%), pan/tilt in degrees within
 the fixture's range. The engine clamps after blending, so scripts don't need to.
 
-**`render` must be a pure function of `t`, `fix` and `p`** (**Q5**). The Pi renders at the FX tick
-rate and the host at its own frame rate; a script that keeps memory between calls (a counter, a
-random walk) would drift apart on the two. Global variables written by `render` are not forbidden
-by the language, but they are wrong here; the Effects view flags a definition whose globals change
-after a frame (cheap check: count of globals).
+**`render` must be a pure function of `t`, `fix` and `p`** (Q5, decided: pure first, state later
+if needed). The Pi renders at the FX tick rate and the host at its own frame rate; a script that
+keeps memory between calls (a counter, a random walk) would drift apart on the two. Global
+variables written by `render` are not forbidden by the language, but they are wrong here; the
+Effects view flags a definition whose globals change after a frame (cheap check: count of globals).
+
+*Later, stateful effects* (§12) can be added without breaking pure ones: a separate `step(dt, fix, p,
+state)` function run at a fixed rate on both sides.
 
 ### 3.3 Helpers
 
@@ -134,15 +138,17 @@ fx_load     := Load Effect n               ; (re)load fx/NN-*.lua into slot n
 |---|---|---|
 | `c1t12e1` | Chan 1 Thru 12 Effect 1 | start "wave" on 1–12 with default parameters |
 | `c1t12e1 2 80 180` | … Effect 1 2 80 180 | rate 2 Hz, size 80 %, spread 180° |
-| `e1 0.2` | Effect 1 0.2 | on the current selection: change the rate only, keep its phase (**Q3**) |
+| `e1 0.2` | Effect 1 0.2 | on the current selection: rate 0.2, the other parameters keep their values, phase kept |
+| `e1 . 80` | Effect 1 . 80 | keep the rate, size 80 (a lone `.` = keep this parameter, Q3 decided) |
 | `c5eo` | Chan 5 Effect Out | stop all effects on channel 5 |
 | `c1t12e1o` | … Effect 1 Out | stop only "wave" on 1–12 |
 | `E1` | Load Effect 1 | reload `fx/01-*.lua`; running instances pick up the new script at the next frame |
 
 While typing, the tip line names the parameter under the cursor: `Effect 1 (wave) 2 ‹size %›`.
 
-**Starting an effect on channels that already run the same definition** replaces that instance's
-parameters and keeps its phase. **Starting it on an overlapping set** (Q4) splits: the overlapping
+Parameters not given keep their current value on a running instance, or take the default on a new
+one. **Starting an effect on channels that already run the same definition** replaces that
+instance's parameters and keeps its phase. **Starting it on an overlapping set** splits: the overlapping
 channels leave the old instance and join the new one.
 
 **Time**: `c1t12e1 Time 3` fades the effect in over 3 s (its output is scaled 0→1). `Effect Out
@@ -161,8 +167,9 @@ Each property in `writes` has a mode:
 After blending the result is clamped to the property's range. A fade-in/out (Time) mixes between the
 base and the blended output, so every mode fades smoothly.
 
-**Two instances writing the same property on the same channel** (Q4): proposed: allowed; they are
-applied in start order (later on top). The Live tab marks such channels.
+**Two instances writing the same property on the same channel** (Q4, decided): allowed; they
+stack in start order, each blending onto the result of the one before (so `add` + `add` sum, a
+later `replace` hides earlier ones). The Live tab marks such channels.
 
 **Manual values** (`a50` on a channel with an effect): the base changes, the effect keeps running.
 With `"add"` / `"scale"` you see the change; with `"replace"` you don't, so the action warns
@@ -170,8 +177,8 @@ With `"add"` / `"scale"` you see the change; with `"replace"` you don't, so the 
 
 ## 6. Cues
 
-A cue stores, besides its values, the effect instances running when it was recorded:
-`{definition, channels, params, fade-in}`. Proposed rules (**Q6**):
+A cue stores, besides its values, the effect instances running when it was recorded, **including
+their parameters** (Q6, decided): `{definition, channels, params, fade-in}`. Rules:
 
 - **Record / Update Cue** snapshot the running instances along with the values.
 - **Goto Cue n**:
@@ -226,19 +233,18 @@ A cue stores, besides its values, the effect instances running when it was recor
   parameters, `writes`, load status, and the running instances with their channels and parameters.
 - **Status line**: errors from scripts, as above.
 
-## 10. Open questions
+## 10. Questions
 
-- **Q1 Units**: command-line units (% and degrees) as proposed, or 0–1 everywhere?
+Decided (2026-12-06):
+- **Q1 Units**: command-line units, % and degrees.
+- **Q3 Parameters**: positional; a lone `.` keeps a parameter's current value (`e1 . 80`), and
+  parameters left off the end keep theirs.
+- **Q4 Overlap**: allowed; effects on the same property stack in start order.
+- **Q5 Pure render**: pure first. Stateful effects are possible later (§12) if a real effect needs them.
+- **Q6 Cues**: effects and their parameters are part of cues.
+
+Open:
 - **Q2 Blend modes**: are add / replace / scale enough? Per property (as proposed) or one mode per effect?
-- **Q3 Parameters**: positional on the command line, as proposed? Changing only one parameter of a
-  running effect (`e1 0.2` sets the first) needs a way to skip parameters, e.g. `e1 . 80` = keep rate, size 80.
-- **Q4 Overlap**: two effects on the same property of the same channel: stack in start order (as
-  proposed) or refuse? Same definition on overlapping channels: split (as proposed) or two instances?
-- **Q5 Pure render**: OK to forbid memory between frames? The alternative (stateful effects: random
-  walks, sequencers with memory) means the host can't compute those channels and has to show the
-  Pi's DMX for them instead.
-- **Q6 Cues**: should effects be part of cues at all, or a separate layer that cues don't touch
-  (like a "submaster")? Proposed: part of cues, with phase kept across cues.
 - **Q7 Keys**: `e` Effect and `E` Load Effect, as proposed?
 - **Q8 Groups beyond selection order**: chases often want an order other than selection order
   (by position on the truss). Selection order is enough for now?
@@ -309,3 +315,20 @@ function render(t, fix, p)
   end
 end
 ```
+
+## 12. Later: stateful effects (not in the first version)
+
+How hard: moderate, and nothing in the first version has to change for it. The plan:
+
+- A definition may add `step(dt, fix, p, state)`, with `state` a table the engine keeps per instance.
+  `render` then reads `state` instead of keeping its own memory.
+- `step` runs at a **fixed rate** (say every 30 ms of engine time, counted from the instance's
+  start), on both sides. Because the math is identical and the steps fall on the same instants,
+  the Pi and the host evolve the same state; the host catches up several steps at once if it is
+  behind.
+- What can still drift: inputs that reach the two sides at different moments, such as a manual
+  `a50` that the Pi applies a few ms before the host. A stateful effect that reads `f.base` can
+  diverge after such a change. Fix if it matters: the Pi sends the state of stateful instances
+  in each STATE sync (a few hundred bytes), and the host resets to it.
+- Randomness for stateful effects: `noise`/`hash` seeded by instance and step number, so random
+  walks stay repeatable.

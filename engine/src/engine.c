@@ -16,6 +16,17 @@ static void cue_free(cue_t *c)
 
 void engine_reset(show_engine_t *e)
 {
+    /* keep the Lua state (a mirror resets on every sync); drop its scripts */
+    struct fxvm *vm = e->vm;
+    e->vm = 0;
+    while (e->n_fxi)
+        engine_fx_stop(e, 0, e->fxi[0].chans, e->fxi[0].n, 0);
+    for (uint32_t s = 1; s <= MAX_FX; s++)
+        if (e->fx[s].src)
+            engine_fx_clear(e, s);
+    if (vm)
+        for (uint32_t s = 1; s <= MAX_FX; s++)
+            fxvm_unload(vm, s);
     for (uint32_t i = 1; i <= MAX_CHAN; i++)
         if (e->chan[i])
             kfree(e->chan[i]);
@@ -27,6 +38,7 @@ void engine_reset(show_engine_t *e)
         cue_free(c);
     }
     engine_init(e);
+    e->vm = vm;
 }
 
 const fixture_type_t *engine_dev_type(const show_engine_t *e, const device_t *d)
@@ -65,10 +77,12 @@ int engine_wheel_pick(const fixture_type_t *t, const device_t *d)
 {
     if (!engine_has_wheel(t))
         return -1;
-    uint32_t want[3], w = engine_target(d, P_WHITE);
+    /* an effect's color wins over the fade target */
+#define WHEEL_SRC(p) ((d->fx_mask & (1u << (p))) ? d->fx_val[p] : engine_target(d, (p)))
+    uint32_t want[3], w = WHEEL_SRC(P_WHITE);
     for (int k = 0; k < 3; k++)
     {
-        want[k] = engine_target(d, (prop_t)(P_RED + k)) + w;
+        want[k] = WHEEL_SRC((prop_t)(P_RED + k)) + w;
         if (want[k] > 255)
             want[k] = 255;
     }
@@ -109,12 +123,12 @@ void engine_tick(show_engine_t *e, uint32_t now_ms)
     e->now_ms = now_ms;
     memset(e->dmx, 0, sizeof(e->dmx));
 
+    /* 1. fades: val[] */
     for (uint32_t c = 1; c <= MAX_CHAN; c++)
     {
         device_t *d = e->chan[c];
         if (!d)
             continue;
-
         for (uint32_t p = 0; d->fading && p < PROP_COUNT; p++)
         {
             if (!(d->fading & (1u << p)))
@@ -136,7 +150,22 @@ void engine_tick(show_engine_t *e, uint32_t now_ms)
                     d->val[p] = f->start - (uint8_t)((uint32_t)(-delta) * done / total);
             }
         }
+    }
 
+    /* 2. effects on top: fx_val[] (every FX_PERIOD_MS) */
+    if (e->n_fxi)
+        engine_fx_tick(e);
+    else
+        for (uint32_t c = 1; c <= MAX_CHAN; c++)
+            if (e->chan[c])
+                e->chan[c]->fx_mask = 0;
+
+    /* 3. output */
+    for (uint32_t c = 1; c <= MAX_CHAN; c++)
+    {
+        device_t *d = e->chan[c];
+        if (!d)
+            continue;
         const fixture_type_t *t = engine_dev_type(e, d);
         if (!t)
             continue; // deleted type: ignored in output (E16)
@@ -144,15 +173,13 @@ void engine_tick(show_engine_t *e, uint32_t now_ms)
             write_slot(e, d->address + t->defaults[i].offset - 1, t->defaults[i].value);
         for (uint32_t p = 0; p < PROP_COUNT; p++)
             if (t->offset[p])
-                write_slot(e, d->address + t->offset[p] - 1, d->val[p]);
+                write_slot(e, d->address + t->offset[p] - 1, engine_out(d, (prop_t)p));
         int w = engine_wheel_pick(t, d);
         if (w >= 0)
             write_slot(e, d->address + t->wheel_offset - 1, t->wheel[w].dmx);
     }
     e->dmx[0] = 0;
 }
-
-/* ---------------- queries ---------------- */
 
 cue_t *engine_find_cue(show_engine_t *e, uint32_t number)
 {

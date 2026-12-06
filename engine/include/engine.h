@@ -11,9 +11,12 @@
  *    sorted by cue number. They reference channels, never DMX addresses.
  *  - Fades live in per-device, per-property slots (no allocation in the tick).
  *  - Values are stored 0..255 for every property.
+ *  - Effects (FX.md, engine/src/fx.c) never change val[]: they compute
+ *    fx_val[] on top of it, and the tick sends fx_val where fx_mask is set.
  */
 #include "libshim.h"
 #include "linkedlist.h"
+#include "fxvm.h"
 
 #define MAX_CHAN 999
 #define MAX_TYPE 32
@@ -22,6 +25,14 @@
 #define MAX_WHEEL 16 /* color wheel entries per type */
 
 #define DEFAULT_CUE_TIME_MS 3000
+
+#define MAX_FX 32           /* definition slots 1..32 */
+#define MAX_FX_INST 64      /* running instances */
+#define FX_SRC_MAX 4096     /* bytes of script per definition */
+#define FX_FILE_LEN 32
+#define FX_PERIOD_MS 30     /* effects are computed every 30 ms (about one DMX frame) */
+#define FX_BUDGET 10000     /* Lua instructions per render call */
+#define FX_ARENA (256u * 1024u)
 #define DEFAULT_PAN_RANGE 540
 #define DEFAULT_TILT_RANGE 270
 
@@ -87,7 +98,35 @@ typedef struct
     uint8_t manual; // bitmask of props set by hand since the last cue
     uint8_t fading; // bitmask of props with an active fade
     fade_t fade[PROP_COUNT];
+    uint8_t fx_mask;            // props an effect drives (output = fx_val)
+    uint8_t fx_val[PROP_COUNT]; // output with effects applied, 0..255
 } device_t;
+
+/* An effect definition: slot 1..32 of the show (FX.md §2). */
+typedef struct
+{
+    char *src; // NULL = empty slot
+    uint32_t len;
+    char file[FX_FILE_LEN]; // e.g. "01-wave.lua", names the chunk in errors
+    uint8_t ok;             // compiled on this side; info is valid
+    fx_info_t info;
+} fx_def_t;
+
+/* A running effect: a definition on channels (FX.md §4). Kept in start
+ * order, which is the stacking order (Q4). */
+typedef struct
+{
+    uint8_t slot;     // definition; 0 = unused
+    uint8_t stopping; // fading out; removed when the fade ends
+    uint8_t failed;   // render errored; output off until the definition is reloaded
+    uint16_t n;
+    uint16_t *chans;  // in selection order
+    fx_fix_t *fix;    // scratch for render, n entries
+    double params[FX_MAX_PARAMS];
+    uint32_t start_ms; // t = 0
+    uint16_t lvl_from, lvl_to; // fade-in/out level, 0..1000
+    uint32_t lvl_start_ms, lvl_end_ms;
+} fx_inst_t;
 
 typedef struct
 {
@@ -116,6 +155,15 @@ typedef struct show_engine
     uint32_t now_ms;  // time of the last tick
     uint32_t version; // bumped on every executed command
     uint8_t dmx[DMX_UNIVERSE + 1]; // [0] is the start code, always 0
+
+    fx_def_t fx[MAX_FX + 1];      // index 0 unused
+    fx_inst_t fxi[MAX_FX_INST];   // running effects, in start order
+    uint32_t n_fxi;
+    struct fxvm *vm;              // created on the first definition
+    uint32_t fx_last_ms;
+    uint8_t fx_ran;               // fx_last_ms is valid
+    char fx_msg[FX_ERR_LEN];      // last effect error, for the status line
+    uint32_t fx_msg_seq;          // bumped with each new message
 } show_engine_t;
 
 /* lifecycle */
@@ -149,6 +197,23 @@ void engine_delete_cue(show_engine_t *e, uint32_t number);
 int engine_copy_cue(show_engine_t *e, uint32_t from, uint32_t to); // `to` is overwritten; -1 on OOM
 int engine_patch(show_engine_t *e, uint32_t chan, uint32_t type, uint32_t address);
 void engine_unpatch(show_engine_t *e, uint32_t chan);
+
+/* effects (engine/src/fx.c, FX.md) */
+/* Define slot from source text; on error the slot keeps its old script and
+ * -1 is returned with the message in err. */
+int engine_fx_define(show_engine_t *e, uint32_t slot, const char *file, const char *src, uint32_t len, char *err,
+                     uint32_t errsz);
+void engine_fx_clear(show_engine_t *e, uint32_t slot); // empty the slot, stop its effects
+/* Start slot on chans (in order). params[k] is used where bit k of `given` is
+ * set; the others keep the running instance's value, or the default. -1 if
+ * the slot isn't defined. */
+int engine_fx_start(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint32_t n, const double *params,
+                    uint32_t given, uint32_t fade_ms);
+/* Stop slot (0 = every effect) on chans, fading out over fade_ms. */
+void engine_fx_stop(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint32_t n, uint32_t fade_ms);
+void engine_fx_tick(show_engine_t *e); // called by engine_tick
+void engine_fx_free(show_engine_t *e); // drop definitions, instances and the Lua state
+uint8_t engine_out(const device_t *d, prop_t p); // what goes to DMX: fx value or val
 
 /* cue number formatting: "1", "1.5", "1.5.3" */
 void cue_format(uint32_t number, char *out); // out >= 12 bytes

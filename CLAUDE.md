@@ -29,6 +29,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `tests/ptcscript.c` runs `.ptc` scripts: lines of raw token keys (`> c1t5a50`), status asserts (`= warn`, `=~ text`), state asserts (`? dmx 101 128`, `? chan 1 at 128`, `? sel 5 4 3`), and clock steps (`~ 1500`). The full syntax is in the file's header comment. Add a test by adding a `.ptc` file to `tests/scripts/`.
 - `tests/serialization.c` is a field-by-field check of the wire format.
 - `tests/linktest.c` runs the host↔Pi protocol end to end in memory.
+- `tests/fxtest.c` covers effects in the engine (definitions, blending, units, stacking, splitting, fades, script errors, budget, helpers) and prints the host cost of a 24-fixture effect.
 - `tests/luatest.c` checks `lua/port/pmath.c` against libm, number formatting and parsing against printf/strtod, and runs the shared Lua bench (`lua/port/bench.c`).
 - `tests/guishot.c` drives the UI headless from a script (`scripts/demo.shot`: keys, clock steps, link state) and writes PPM screenshots to `tests/shots/` (`make -C tests shots`; view with `convert x.ppm x.png`). Use it to check UI changes without a display.
 - New test binaries need a stub `render_put_pixel()`, because the GUI objects get linked in.
@@ -53,7 +54,8 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
   - The selection, `current_cue`, and `dmx[0..512]` (`[0]` is the start code).
   - The type is the source of truth: a fixture's DMX slots are always derived from its type at tick time. Every value is stored 0–255.
   - Color wheels: a type may carry a wheel table (`wheel_offset`, `wheel[]` = DMX value + approximate RGB). `engine_has_prop()` then reports R/G/B/W as present, so Color, cues and fades work unchanged, and `engine_wheel_pick()` maps the color's fade *target* (hue only) to the nearest entry at tick time. Wire format 3 carries the table; format 2 files still load.
-  - `engine_tick(e, now_ms)` advances fades and rebuilds `dmx[]`. The clock is passed in, so tests control time.
+  - `engine_tick(e, now_ms)` advances fades, runs effects (`engine/src/fx.c`, every `FX_PERIOD_MS`), and rebuilds `dmx[]`. The clock is passed in, so tests control time.
+  - Effects (FX.md): `fx[1..32]` hold definitions (script text + parsed header), `fxi[]` the running instances in start order (= stacking order). Effects never touch `val[]`: they write `fx_val[]`/`fx_mask` per device, and output uses `engine_out()`. The Lua state (`e->vm`) is created on the first definition and survives `engine_reset` (mirrors reset on every sync); `engine_fx_free` closes it. Command line, cues and wire format for effects are not done yet.
 - `cmd.c`: the **single** parse → validate → execute state machine (`cmd_eval`).
   - The host calls it without `CMD_EXEC` on every keystroke, for tips; the executor (the Pi, or the host when offline) calls it with `CMD_EXEC`.
   - Confirmations come back as `CR_CONFIRM`, and the caller re-runs with `CMD_CONFIRMED`.
@@ -77,12 +79,13 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `lib/src/irq.S` + `irq_c.c` are a minimal IRQ layer: vectors copied to 0x0, IRQ stack at 0x9000000, `irq_attach(n, fn)`.
 - `start.S` zeroes `.bss` (`__bss_start__`/`__bss_end__` from `memmap.ld`); before that, statics were whatever RAM held.
 
-**Lua (`lua/`)**: Lua 5.4.7 for scripts (planned: FX), built for both platforms. Details are in `lua/README.md`.
+**Lua (`lua/`)**: Lua 5.4.7 for effect scripts (FX.md), built for both platforms. Details are in `lua/README.md`.
 - On the Pi, Lua needs no libc: only `lib/` plus `lua/port/luaport.c` and libgcc.
 - `pmath.c` replaces libm and printf/strtod for Lua on **both** platforms, so the Pi and the host mirror compute bit-identical results. Lua is compiled with `-ffp-contract=off`.
 - `ptclua.h` is the API: one state per fixed arena (memory cap), an instruction budget on every run or call, and sandboxed libraries (base/table/math/coroutine; no io/os/string/debug).
 - Lua's own headers are in `lua/src/`, deliberately not on the repo-wide include path. Port files that include both Lua headers and Pi lib headers must avoid `cstr.h`, which clashes with `stdio.h` (see `ptclua.c`).
-- `pos/Makefile` links `lua/` objects only into binaries that use them (`luatest.bin`), so `main.bin` stays small.
+- `lua/port/fxvm.c` (`fxvm.h`) is the effects side of Lua: definitions in their own environments, the `fx{}` header check, the C helpers (`wave`, `noise`, `hsv`, …), and allocation-free `render` calls. The engine uses only this header.
+- Every Pi binary links `lua/` (the engine needs it); `main.bin` is about 265 KB.
 - Every Pi binary links `-lgcc` for division and soft-float helpers. `lib/src/pimath.c` no longer defines `__aeabi_*`/`__divsi3`: those clashed with libgcc, and their signed versions were wrong.
 
 **Show files:**

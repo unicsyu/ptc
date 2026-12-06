@@ -17,6 +17,7 @@
 #include "pictl.h"
 #include "mem.h"
 #include "ptclua.h"
+#include "engine.h"
 #include "emmc.h"
 uint32_t mailbox_clock_rate(clock_type ct); /* emmc.c */
 
@@ -67,6 +68,61 @@ static void mmu_on(void)
     cp15_set_ctrl(cp15_ctrl() | CTRL_XP | CTRL_MMU | CTRL_DCACHE | CTRL_ICACHE | CTRL_BRANCH);
 }
 
+/* engine_tick with a 24-fixture wave effect, as main.bin would run it */
+static show_engine_t eng;
+static const char *wave_src =
+    "fx { name = 'wave', writes = { dim = 'add' },\n"
+    "     params = { { 'rate', 0.5, 'Hz', 0, 10 }, { 'size', 50, '%', 0, 100 }, { 'spread', 360, 'deg', 0, 3600 } } }\n"
+    "function render(t, fix, p)\n"
+    "  local n = #fix\n"
+    "  for i, f in ipairs(fix) do\n"
+    "    f.dim = p.size / 2 * wave('sine', t * p.rate + (i - 1) / n * p.spread / 360)\n"
+    "  end\n"
+    "end\n";
+
+static int fx_engine_bench(void)
+{
+    engine_init(&eng);
+    eng.types[1].defined = 1;
+    eng.types[1].chan_count = 1;
+    eng.types[1].offset[P_DIM] = 1;
+    uint16_t chans[24];
+    for (uint32_t c = 0; c < 24; c++)
+    {
+        engine_patch(&eng, c + 1, 1, c + 1);
+        chans[c] = (uint16_t)(c + 1);
+    }
+    uint32_t now = 0, t0 = timer_get_usec();
+    for (int k = 0; k < 100; k++)
+        engine_tick(&eng, now += FX_PERIOD_MS);
+    uint32_t base_us = (timer_get_usec() - t0) / 100;
+
+    char err[FX_ERR_LEN];
+    t0 = timer_get_usec();
+    if (engine_fx_define(&eng, 1, "01-wave.lua", wave_src, strlen(wave_src), err, sizeof(err)))
+    {
+        printk("  FAIL fx define: %s\n", err);
+        return 1;
+    }
+    printk("  fx: Lua state + define: %u us\n", timer_get_usec() - t0);
+    engine_fx_start(&eng, 1, chans, 24, 0, 0, 0);
+    engine_tick(&eng, now += FX_PERIOD_MS);
+    t0 = timer_get_usec();
+    for (int k = 0; k < 100; k++)
+        engine_tick(&eng, now += FX_PERIOD_MS);
+    uint32_t fx_us = (timer_get_usec() - t0) / 100;
+    printk("  engine_tick: %u us without effects, %u us with a 24-fixture wave (every %u ms)\n", base_us, fx_us,
+           FX_PERIOD_MS);
+    printk("  dmx 1..4: %u %u %u %u, Lua memory %u bytes\n", eng.dmx[1], eng.dmx[2], eng.dmx[3], eng.dmx[4],
+           fxvm_mem_used(eng.vm));
+    int bad = eng.fx_msg_seq != 0;
+    if (bad)
+        printk("  FAIL fx: %s\n", eng.fx_msg);
+    engine_fx_free(&eng);
+    engine_reset(&eng);
+    return bad;
+}
+
 static void report_caches(void)
 {
     uint32_t c = cp15_ctrl();
@@ -77,6 +133,7 @@ static void report_caches(void)
 void notmain(void)
 {
     kalloc_init();
+    delay_ms(1500); /* time for tools/readtty.py to start listening */
     printk("luatest: start, ARM clock %u MHz\n", mailbox_clock_rate(CT_ARM) / 1000000);
 
     report_caches();
@@ -86,6 +143,7 @@ void notmain(void)
     icache_enable();
     report_caches();
     fail += ptclua_bench(timer_get_usec);
+    fail += fx_engine_bench();
 
     printk("\nluatest: turning on the MMU and the data cache\n");
     mmu_on();

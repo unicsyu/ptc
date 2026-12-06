@@ -218,6 +218,8 @@ static void set_budget(ptclua_t *p, uint32_t budget)
     p->budget_left = (int32_t)p->budget;
 }
 
+void ptclua_set_budget(ptclua_t *p, uint32_t budget) { set_budget(p, budget); }
+
 ptclua_t *ptclua_new(uint32_t arena_bytes)
 {
     ptclua_t *p = (ptclua_t *)kalloc(sizeof(ptclua_t));

@@ -17,11 +17,8 @@ SRCS := $(shell find $(REPO_ROOT)/pos/src -name '*.S')
 PIOBJS := $(SRCC:.c=.pi.o)
 PIOBJS += $(SRCS:.S=.pi.o)
 
-COMMON_PIOBJS = $(shell find $(REPO_ROOT) -type f -name '*.pi.o' -not -path '*/pos/*' -not -path '*/lua/*')
-# Lua (lua/) is linked only into binaries that use it, so main.bin stays small
-# (and quick to load) until the engine runs scripts.
-LUA_PIOBJS = $(shell find $(REPO_ROOT)/lua -type f -name '*.pi.o')
-luatest.bin: COMMON_PIOBJS += $(LUA_PIOBJS)
+# Includes lua/: the engine runs effects in Lua (engine/src/fx.c).
+COMMON_PIOBJS = $(shell find $(REPO_ROOT) -type f -name '*.pi.o' -not -path '*/pos/*')
 COMMON_PIOBJS += $(PIOBJS)
 
 include $(REPO_ROOT)/scripts/Makefile.gcc

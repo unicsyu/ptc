@@ -38,6 +38,10 @@ int ptclua_run(ptclua_t *p, const char *name, const char *src, uint32_t len, uin
 int ptclua_call(ptclua_t *p, const char *fn, const double *args, int nargs, double *ret, int nret,
                 uint32_t budget, char *err, uint32_t errsz);
 
+/* Instruction budget for the next protected call made directly on
+ * ptclua_L() (0 = PTCLUA_DEFAULT_BUDGET). ptclua_run/call set their own. */
+void ptclua_set_budget(ptclua_t *p, uint32_t budget);
+
 /* memory, in bytes of the arena */
 uint32_t ptclua_mem_used(ptclua_t *p);
 uint32_t ptclua_mem_peak(ptclua_t *p);

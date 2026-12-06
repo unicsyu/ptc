@@ -146,8 +146,8 @@ static int scroll_rows(gui_t *g, int total, int visible)
     return *s;
 }
 
-/* "rows a-b of n" hint at the top right of the content area. */
-static void scroll_hint(int first, int shown, int total)
+/* "rows a-b of n" hint at the top of the content area, ending at right_x. */
+static void scroll_hint_at(int first, int shown, int total, int right_x)
 {
     if (total <= shown)
         return;
@@ -160,8 +160,10 @@ static void scroll_hint(int first, int shown, int total)
     sb_puts(&sb, " of ");
     sb_putu(&sb, total);
     sb_puts(&sb, "  (Up/Down, Ctrl+F/B)");
-    gui_draw_string_align_right(buf, RAW_FB_W - MARGIN, CONTENT_Y, C_DIM);
+    gui_draw_string_align_right(buf, right_x, CONTENT_Y, C_DIM);
 }
+
+static void scroll_hint(int first, int shown, int total) { scroll_hint_at(first, shown, total, RAW_FB_W - MARGIN); }
 
 /* ---- public: state and keys ---- */
 
@@ -524,6 +526,118 @@ static void render_live(gui_t *g, show_engine_t *e)
 
 /* ---- F2 Cue List ---- */
 
+static void sb_chans(sb_t *sb, const uint16_t *c, uint32_t n, uint32_t max_len);
+static void sb_num(sb_t *sb, double v);
+static void sb_slot_name(sb_t *sb, show_engine_t *e, uint32_t slot);
+
+#define FX_PANEL_X 720
+
+/* the current cue's record of this running effect, or NULL */
+static const cue_fx_t *cue_record(show_engine_t *e, const fx_inst_t *x)
+{
+    cue_t *c = e->current_cue ? engine_find_cue(e, e->current_cue) : 0;
+    for (uint32_t r = 0; c && r < c->n_fx; r++)
+    {
+        const cue_fx_t *f = &c->fx[r];
+        if (f->slot != x->slot || f->n != x->n)
+            continue;
+        uint32_t k = 0;
+        while (k < f->n && f->chans[k] == x->chans[k])
+            k++;
+        if (k == f->n)
+            return f;
+    }
+    return 0;
+}
+
+/* Cue List, right half: the effects running now, in stacking order, two
+ * lines each, compared with the current cue (what an Update would store). */
+static void render_fx_panel(show_engine_t *e, int x, int y, int bottom)
+{
+    gui_draw_rect(x - 12, y, 1, bottom - y, C_LINE);
+    gui_draw_string("Running effects", x, y, C_DIM);
+    gui_draw_string("(F3 Patch > Effects for definitions)", x + 17 * FW, y, C_FAINT);
+    gui_draw_rect(x, y + FH + 1, RAW_FB_W - MARGIN - x, 1, C_LINE);
+    y += ROW_H + 4;
+    if (!e->n_fxi)
+    {
+        gui_draw_string("None. Chan ... Effect n starts one (c1t8e1).", x, y, C_DIM);
+        return;
+    }
+    char buf[200];
+    sb_t sb;
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+    {
+        if (y + 2 * ROW_H > bottom)
+        {
+            sb_init(&sb, buf, sizeof(buf));
+            sb_puts(&sb, "+");
+            sb_putu(&sb, e->n_fxi - i);
+            sb_puts(&sb, " more (F3 Patch > Effects)");
+            gui_draw_string(buf, x, y, C_DIM);
+            return;
+        }
+        const fx_inst_t *f = &e->fxi[i];
+        const fx_def_t *d = &e->fx[f->slot];
+        double pv[FX_MAX_PARAMS];
+        engine_fx_params(f, e->now_ms, pv);
+
+        /* line 1: effect, channels, state */
+        sb_init(&sb, buf, sizeof(buf));
+        sb_slot_name(&sb, e, f->slot);
+        gui_draw_string(buf, x, y, f->failed ? C_ERR : f->stopping ? C_DIM : C_FX);
+        sb_init(&sb, buf, sizeof(buf));
+        sb_puts(&sb, "chan ");
+        sb_chans(&sb, f->chans, f->n, 24);
+        gui_draw_string(buf, x + 15 * FW, y, C_TEXT);
+        int lv_fading = f->lvl_end_ms != f->lvl_start_ms && (int32_t)(e->now_ms - f->lvl_end_ms) < 0;
+        const cue_fx_t *rec = cue_record(e, f);
+        int changed = 0;
+        for (int k = 0; rec && d->ok && k < d->info.n_params; k++)
+        {
+            double a = rec->params[k], b = f->params[k];
+            if (a - b > 1e-9 || b - a > 1e-9)
+                changed = 1;
+        }
+        sb_init(&sb, buf, sizeof(buf));
+        if (f->failed)
+            sb_puts(&sb, GUI_SGR("91") "stopped: error");
+        else if (f->stopping)
+            sb_puts(&sb, GUI_SGR("90") "fading out");
+        else
+        {
+            sb_puts(&sb, lv_fading ? "fading in" : "running");
+            if (e->current_cue && !rec)
+                sb_puts(&sb, GUI_SGR("91") ", not in cue");
+            else if (changed)
+                sb_puts(&sb, GUI_SGR("91") ", changed");
+        }
+        gui_draw_string_align_right(buf, RAW_FB_W - MARGIN, y, C_TEXT);
+        y += ROW_H;
+
+        /* line 2: parameters now */
+        sb_init(&sb, buf, sizeof(buf));
+        sb_puts(&sb, "  ");
+        for (int k = 0; d->ok && k < d->info.n_params; k++)
+        {
+            if (k)
+                sb_puts(&sb, ", ");
+            sb_puts(&sb, d->info.param[k].name);
+            sb_putc(&sb, ' ');
+            sb_num(&sb, pv[k]);
+            if (d->info.param[k].unit[0])
+            {
+                sb_putc(&sb, ' ');
+                sb_puts(&sb, d->info.param[k].unit);
+            }
+        }
+        if (d->ok && !d->info.n_params)
+            sb_puts(&sb, "no parameters");
+        gui_draw_string(buf, x, y, C_DIM);
+        y += ROW_H + 4;
+    }
+}
+
 static void render_cues(gui_t *g, show_engine_t *e)
 {
     static const int cx[] = {MARGIN, 48, 200, 320, 440};
@@ -531,7 +645,8 @@ static void render_cues(gui_t *g, show_engine_t *e)
     gui_draw_string("Cue", cx[1], y, C_DIM);
     gui_draw_string("Time", cx[2], y, C_DIM);
     gui_draw_string("Values", cx[3], y, C_DIM);
-    gui_draw_rect(MARGIN, y + FH + 1, RAW_FB_W - 2 * MARGIN, 1, C_LINE);
+    gui_draw_rect(MARGIN, y + FH + 1, FX_PANEL_X - 12 - 4 - MARGIN, 1, C_LINE);
+    render_fx_panel(e, FX_PANEL_X, y, CMD_Y - 4);
 
     int total = (int)engine_cue_count(e);
     if (!total)
@@ -542,7 +657,7 @@ static void render_cues(gui_t *g, show_engine_t *e)
     }
     int visible = (CONTENT_H - ROW_H - 4) / ROW_H;
     int first = scroll_rows(g, total, visible);
-    scroll_hint(first, visible, total);
+    scroll_hint_at(first, visible, total, FX_PANEL_X - 16);
 
     cue_t *next = engine_next_cue(e, e->current_cue);
     int prog = fade_progress(e);
@@ -558,7 +673,7 @@ static void render_cues(gui_t *g, show_engine_t *e)
         int cur = c->number == e->current_cue, nxt = next == c;
         uint32_t fg = cur ? C_CUR_FG : nxt ? C_NEXT_FG : C_TEXT;
         if (cur)
-            gui_draw_rect(MARGIN, ry - 2, RAW_FB_W - 2 * MARGIN, ROW_H, C_CUR_BG);
+            gui_draw_rect(MARGIN, ry - 2, FX_PANEL_X - 12 - 4 - MARGIN, ROW_H, C_CUR_BG);
 
         char buf[64];
         sb_t sb;

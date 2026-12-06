@@ -72,3 +72,13 @@ key ENTER
 ~ 300
 key F1
 shot 14-effect-error
+# the Cue List's running-effects panel: record cue 9 with the effects, then
+# change one live (changed) and add one that cue 9 doesn't have (not in cue)
+> c21e3o
+> rq9T0
+> c11t30e1 50
+> E5
+> c11t15e5 1 100 0.1
+~ 300
+key F2
+shot 15-cues-effects

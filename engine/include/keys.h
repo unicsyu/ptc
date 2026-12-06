@@ -32,6 +32,8 @@
 #define TOK_DEFAULT 'D'
 #define TOK_RANGE 'R'
 #define TOK_COPY 'C'
+#define TOK_EFFECT 'e'    /* FX.md */
+#define TOK_FXLOAD 'E'    /* Load Effect: fx/NN-*.lua from the host */
 #define TOK_WHEEL 'w' /* color wheel table in a type definition */
 #define TOK_DOT '.'
 #define TOK_SEP ' '

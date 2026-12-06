@@ -23,19 +23,75 @@
  *   ? sel C...        exact selection, in order (empty = none)
  *   ? roundtrip       serialize -> deserialize -> serialize gives identical bytes
  *   ? version> N      engine version is above N
- * Save / Load use in-memory slots, cleared per file.
+ *   ? fx N            number of running effects
+ *   ? fxmsg text      the last effect error contains text
+ * Save / Load use in-memory slots, cleared per file. Load Effect reads
+ * <script's directory>/fx/NN-*.lua.
  *   ~ MS              advance the clock by MS and tick
  *   reset             fresh engine
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 
 #include "engine.h"
 #include "cmd.h"
 #include "wire.h"
 
 static show_engine_t eng;
+static char fx_dir[1024] = "scripts/fx"; /* <script dir>/fx, set per file */
+
+/* Load Effect (cmd_io.fx_read): the first <dir>/NN-*.lua for slot NN */
+static int fx_read_dir(const char *dir, uint32_t slot, char *file, uint32_t filesz, uint8_t **buf, uint32_t *len)
+{
+    char prefix[8];
+    snprintf(prefix, sizeof(prefix), "%02u-", slot);
+    DIR *d = opendir(dir);
+    if (!d)
+        return -1;
+    struct dirent *de;
+    char path[1400] = "";
+    while ((de = readdir(d)))
+    {
+        size_t n = strlen(de->d_name);
+        if (!strncmp(de->d_name, prefix, 3) && n > 7 && !strcmp(de->d_name + n - 4, ".lua") && n < filesz)
+        {
+            snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+            snprintf(file, filesz, "%s", de->d_name);
+            break;
+        }
+    }
+    closedir(d);
+    if (!path[0])
+        return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n < 0 || n > 65536)
+    {
+        fclose(f);
+        return -1;
+    }
+    *buf = malloc(n ? n : 1);
+    *len = (uint32_t)n;
+    int ok = fread(*buf, 1, n, f) == (size_t)n;
+    fclose(f);
+    if (!ok)
+    {
+        free(*buf);
+        return -1;
+    }
+    return 0;
+}
+
+static int script_fx_read(uint32_t slot, char *file, uint32_t filesz, uint8_t **buf, uint32_t *len)
+{
+    return fx_read_dir(fx_dir, slot, file, filesz, buf, len);
+}
 
 /* In-memory show slots for Save / Load (cmd_io). */
 #define SLOTS 100
@@ -231,6 +287,17 @@ static void check(char *arg)
             printf("\n");
         }
     }
+    else if (!strcmp(what, "fx"))
+    {
+        unsigned want = atoi(rest);
+        if (eng.n_fxi != want)
+            FAIL("%u effects running, want %u", eng.n_fxi, want);
+    }
+    else if (!strcmp(what, "fxmsg"))
+    {
+        if (!strstr(eng.fx_msg, rest))
+            FAIL("effect message '%s' lacks '%s'", eng.fx_msg, rest);
+    }
     else if (!strcmp(what, "version>"))
     {
         unsigned v = atoi(rest);
@@ -340,8 +407,14 @@ int main(int argc, char **argv)
     cmd_io.slot_exists = mem_exists;
     cmd_io.save = mem_save;
     cmd_io.load = mem_load;
+    cmd_io.fx_read = script_fx_read;
     for (int i = 1; i < argc; i++)
     {
+        const char *slash = strrchr(argv[i], '/');
+        if (slash)
+            snprintf(fx_dir, sizeof(fx_dir), "%.*s/fx", (int)(slash - argv[i]), argv[i]);
+        else
+            snprintf(fx_dir, sizeof(fx_dir), "fx");
         int before = failures;
         run_file(argv[i]);
         printf("%s %s\n", failures == before ? "PASS" : "FAIL", argv[i]);

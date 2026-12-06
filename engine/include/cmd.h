@@ -43,6 +43,9 @@ typedef struct
     int (*save)(uint32_t slot, const uint8_t *buf, uint32_t len);
     /* on success returns 0 and a kalloc'd buffer the caller kfree's */
     int (*load)(uint32_t slot, uint8_t **buf, uint32_t *len);
+    /* Load Effect: read fx/NN-*.lua for slot. On success returns 0, a kalloc'd
+     * buffer the caller kfree's, and the file's name (e.g. "01-wave.lua"). */
+    int (*fx_read)(uint32_t slot, char *file, uint32_t filesz, uint8_t **buf, uint32_t *len);
 } cmd_io_t;
 extern cmd_io_t cmd_io;
 

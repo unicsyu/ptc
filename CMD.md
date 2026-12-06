@@ -21,10 +21,10 @@ Letters are **case-sensitive**: uppercase means Shift+letter.
 | `q` | Cue | `d` | Delete | `o` | Out |
 | `p` | Patch | `s` | Save | `T` | Time |
 | `S` | Load | `D` | Default | `R` | Range |
-| `C` | Copy | | | | |
+| `C` | Copy | `e` | Effect | `E` | Load Effect |
 | `0`–`9` | digit | `.` | decimal point | Space | number separator |
 
-`w` is Wheel (type definitions only, see §4). Free keys: `b e h j n v x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
+`w` is Wheel (type definitions only, see §4). Free keys: `b h j n v x z`, the rest of the Shift layer, arrows (scroll only), Tab, Home/End, keypad.
 
 ### Editing and immediate keys
 
@@ -50,7 +50,7 @@ Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selec
 Spaces are only meaningful **between two numbers**, where they separate them. A space anywhere else is ignored, and so is a repeated space.
 
 ```ebnf
-line        = select | actions | cue_cmd | patch_cmd | delete_cmd | copy_cmd | file_cmd ;
+line        = select | actions | effect_line | cue_cmd | patch_cmd | delete_cmd | copy_cmd | file_cmd | fx_load ;
 
 (* channels: selection + live actions *)
 select      = "c" chanlist [ actions ] ;           (* no actions = select only *)
@@ -63,6 +63,14 @@ level       = pct | "f" | "o" ;                    (* At 50 / At Full / At Out *
 chanlist    = span { "+" span } ;
 span        = int [ "t" int ] ;                    (* reversed spans are valid *)
 time        = "T" decimal ;                        (* seconds; must end the line *)
+
+(* effects, FX.md *)
+effect_line = [ "c" chanlist ] "e" effect ;        (* no "c" = on the current selection *)
+effect      = "o" [ time ]                         (* Effect Out: stop every effect on these channels *)
+            | int "o" [ time ]                     (* Effect n Out: stop effect n on them *)
+            | int { " " param } [ time ] ;         (* Effect n: start it, or change its parameters *)
+param       = decimal | "." digit { digit } | "." ; (* a lone "." keeps that parameter *)
+fx_load     = "E" int ;                            (* Load Effect: <repo>/fx/NN-*.lua into slot n *)
 
 (* cues *)
 cue_cmd     = "r" "q" cuenum [ time ]              (* Record Cue *)
@@ -114,6 +122,10 @@ Examples (keys, then display):
 | `Cq1q3` | Copy Cue 1 Cue 3 |
 | `Cc1c3t5` | Copy Chan 1 Chan 3 Thru 5 |
 | `s3` / `S3` | Save 3 / Load 3 |
+| `c1t12e1 2 80` | Chan 1 Thru 12 Effect 1 2 80 |
+| `e1 . 60` | Effect 1 . 60 (keep the first parameter, set the second) |
+| `c5eoT2` | Chan 5 Effect Out Time 2 |
+| `E1` | Load Effect 1 |
 
 ## 3. Values and ranges
 
@@ -177,6 +189,19 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` �
   - The wheel always moves at once, to the fade's target color. It never passes through other colors during a timed fade.
   - Pick each entry's DMX value from the middle of its range, and leave out split colors and the spin range, so the engine never sends them.
   - A type may have RGB channels and a wheel at the same time; both are driven.
+
+### Effects
+Effects are Lua scripts; the format, blending and stacking are in `FX.md`.
+- `Load Effect n` reads `<repo>/fx/NN-*.lua` (NN = n with two digits, e.g. `fx/01-wave.lua`) into slot n. A script with an error is reported with its file and line, and the slot keeps its previous script. Running effects of that slot use the new script at once.
+- `Effect n p1 p2 ...` starts effect n on the channels, with parameters in the order the script declares them; the tip line names them and marks the next one in brackets.
+  - Parameters left out keep their current value on a running effect, or take the default. A lone `.` keeps a parameter and moves on to the next one. Values outside the script's min/max are clamped, with a warning.
+  - On exactly the channels it already runs on, the effect keeps running (same phase) with the new parameters. On some of them, those channels move to a new run of the effect, which starts from its current parameters.
+  - Effects on the same property stack in the order they were started. Unpatched channels are skipped.
+  - `Time t` fades the effect in.
+- `Effect Out` stops every effect on the channels; `Effect n Out` only effect n. `Time t` fades out.
+- A script error, or more than 10,000 Lua instructions in one frame, stops that effect only. Its channels return to their cue/manual values.
+- Effects never change the stored values: the Live values, cues and Copy Chan see the values under the effects.
+- Not yet: effects in cues, show files and over the link (so online, `Load Effect` reports that it runs on the host).
 
 ### Files
 `Save n` / `Load n` use numbered show slots 1–99 (`SHOWn.PTC`, the show in `wire.h` format).

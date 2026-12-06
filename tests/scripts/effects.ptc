@@ -1,0 +1,186 @@
+# Effects on the command line (FX.md §4): Effect, Effect Out, Load Effect.
+# The effect files are in scripts/fx/.
+
+? display c1t4e1 2 . 80 | Chan 1 Thru 4 Effect 1 2 . 80
+? display e1o | Effect 1 Out
+? display c1eoT2 | Chan 1 Effect Out Time 2
+? display E3 | Load Effect 3
+
+> p1c1a1
+> pc1t4 1a1
+= ok
+
+# --- Load Effect ---
+p E1
+= ok
+=~ load fx/01-level.lua
+> E1
+= ok
+=~ Effect 1 (level) loaded from 01-level.lua
+> E9
+= error
+=~ no fx/09-*.lua
+> E4
+= error
+=~ 04-bad.lua:4:
+> E33
+= syntax
+=~ effect number must be 1-32
+> E2
+> E3
+
+# --- syntax ---
+> c1e
+= incomplete
+=~ effect number or Out
+> c1e1a50
+= syntax
+=~ unexpected At
+> c1e1 1 2 3 4 5 6 7 8 9
+= syntax
+=~ at most 8 parameters
+> c1e1 x
+= syntax
+
+# --- starting ---
+> c1e9
+= error
+=~ Effect 9 is not defined
+> c1e4
+= error
+=~ not defined
+> c5e1
+= warn
+=~ no patched channels
+? fx 0
+
+p c1t4e1
+= ok
+=~ level: [level 50 %]
+p c1t4e1 40
+= ok
+=~ level: level 40 %
+> c1t4e1 40
+= ok
+? sel 1 2 3 4
+? fx 1
+~ 40
+? dmx 1 102
+? dmx 4 102
+? chan 1 at 0
+
+# same channels: same instance, new parameter; '.' keeps it
+> e1 60
+= ok
+? fx 1
+~ 40
+? dmx 1 153
+> e1 .
+= ok
+~ 40
+? dmx 1 153
+p e1 .
+=~ level 60 %
+> e1 150
+= warn
+=~ level clamped to 100
+~ 40
+? dmx 1 255
+> e1 1 2
+= error
+=~ level takes 1 parameter
+
+# 1.5 and .5 are decimals
+> e1 25.5
+~ 40
+? dmx 1 65
+> e1 .5
+~ 40
+? dmx 1 1
+
+# --- stacking: plus adds on top of level ---
+> e1 40
+> c1t2e2 10
+= ok
+? fx 2
+~ 40
+? dmx 1 128
+? dmx 3 102
+p c1t2e2 10
+=~ plus: amount 10 %, [unused 1]
+
+# --- splitting: channels 3, 4 get their own level instance, inheriting 40 ---
+> c3t4e1 .
+= ok
+? fx 3
+~ 40
+? dmx 3 102
+> c3t4e1 20
+~ 40
+? dmx 3 51
+? dmx 1 128
+
+# --- stopping ---
+> c2eo
+= ok
+~ 40
+? dmx 2 0
+? dmx 1 128
+> c2eo
+= warn
+=~ no effects running on these channels
+> c1e2o
+= ok
+~ 40
+? dmx 1 102
+> c1e2o
+= warn
+=~ Effect 2 (plus) is not running on these channels
+> c1t4eo
+= ok
+? fx 0
+~ 40
+? dmx 1 0
+? dmx 3 0
+
+# --- fades ---
+> c1e1 100T1
+= ok
+~ 500
+? dmx 1 128
+~ 600
+? dmx 1 255
+> c1eoT1
+~ 500
+? dmx 1 128
+~ 600
+? dmx 1 0
+? fx 0
+
+# --- a failing effect stops alone ---
+> c1e1 100
+> c3e3
+= ok
+~ 40
+? dmx 3 255
+~ 200
+? fxmsg Effect 3 (boom) stopped: 03-boom.lua:7:
+? dmx 3 0
+? dmx 1 255
+
+# --- reloading keeps running instances ---
+> E1
+= ok
+~ 40
+? dmx 1 255
+
+# --- base values show through add, and come back after Out ---
+> c1t4eo
+> c1a50
+> c1e2 20
+~ 40
+? dmx 1 179
+> c1eo
+~ 40
+? dmx 1 128
+? chan 1 at 128

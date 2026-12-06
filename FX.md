@@ -1,7 +1,8 @@
 # PTC effects (FX): Lua interface and definitions
 
-Status: **draft for discussion**. Nothing here is implemented yet except the Lua runtime itself
-(`lua/`, see `lua/README.md`). Questions are marked **Q1**, **Q2**, … and their answers (2026-12-06) are in §10.
+Status: the engine (§3, §5, §7) and the command line (§4) are implemented: `engine/src/fx.c`,
+`lua/port/fxvm.c`, `engine/src/cmd.c`; tests in `tests/fxtest.c` and `tests/scripts/effects.ptc`.
+Example effects are in `fx/`. Cues (§6), the wire format (§8) and the screen (§9) are next. Questions are marked **Q1**, **Q2**, … and their answers (2026-12-06) are in §10.
 
 ## 1. Goals
 

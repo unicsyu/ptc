@@ -42,6 +42,8 @@ typedef enum
     K_LOAD,
     K_COPY_CUE,
     K_COPY_CHAN,
+    K_EFFECT,
+    K_FX_LOAD,
 } kind_t;
 
 #define A_AT 1u
@@ -87,6 +89,11 @@ typedef struct
     uint16_t t_wheel_off;
     uint8_t t_nwheel;
     wheel_slot_t t_wheel[MAX_WHEEL];
+
+    /* Effect n [p ...] / Effect [n] Out / Load Effect n */
+    uint8_t fx_slot, fx_out, fx_np;
+    uint32_t fx_given; /* bit k: parameter k was typed (a lone '.' keeps it) */
+    double fx_p[FX_MAX_PARAMS];
 } cmd_t;
 
 /* Static: cmd_t is ~2 KB and the Pi stack is small. Not reentrant. */
@@ -570,6 +577,97 @@ static void p_typeattrs(parser_t *p)
     }
 }
 
+/* An optional effect parameter follows: space(s), then a digit or a '.'. */
+static int p_more_param(parser_t *p)
+{
+    if (p->fail)
+        return 0;
+    uint32_t j = p->i;
+    if (j >= p->n || p->s[j] != ' ')
+        return 0;
+    while (j < p->n && p->s[j] == ' ')
+        j++;
+    return j < p->n && (is_digit(p->s[j]) || p->s[j] == TOK_DOT);
+}
+
+/* digits [. digits] or . digits, at p->i */
+static double p_decimal(parser_t *p)
+{
+    uint32_t ip = 0, fnum = 0, fden = 1;
+    int any = 0;
+    while (p->i < p->n && is_digit(p->s[p->i]))
+    {
+        if (ip < 100000000u)
+            ip = ip * 10 + (uint32_t)(p->s[p->i] - '0');
+        p->i++;
+        any = 1;
+    }
+    if (p->i < p->n && p->s[p->i] == TOK_DOT)
+    {
+        p->i++;
+        while (p->i < p->n && is_digit(p->s[p->i]))
+        {
+            if (fden < 1000000u)
+            {
+                fnum = fnum * 10 + (uint32_t)(p->s[p->i] - '0');
+                fden *= 10;
+            }
+            p->i++;
+            any = 1;
+        }
+    }
+    if (!any)
+        p_syntax(p, "expected a number", 0);
+    return (double)ip + (double)fnum / (double)fden;
+}
+
+/* after Effect: Out | n Out | n {param} ; then [Time t] */
+static void p_effect(parser_t *p)
+{
+    int c = peek(p);
+    if (!c)
+    {
+        p_incomplete(p, "effect number or Out");
+        return;
+    }
+    if (c == TOK_OUT)
+    {
+        consume(p);
+        cmd.fx_out = 1;
+        p_time_opt(p);
+        return;
+    }
+    cmd.fx_slot = (uint8_t)p_num(p, 1, MAX_FX, 0, "effect number");
+    if (p->fail)
+        return;
+    if (accept(p, TOK_OUT))
+    {
+        cmd.fx_out = 1;
+        p_time_opt(p);
+        return;
+    }
+    while (p_more_param(p))
+    {
+        if (cmd.fx_np >= FX_MAX_PARAMS)
+        {
+            skip_sp(p);
+            p_syntax(p, "at most 8 parameters", 0);
+            return;
+        }
+        skip_sp(p);
+        if (p->s[p->i] == TOK_DOT && !(p->i + 1 < p->n && is_digit(p->s[p->i + 1])))
+        {
+            p->i++; /* a lone '.': keep this parameter */
+            cmd.fx_np++;
+            continue;
+        }
+        cmd.fx_p[cmd.fx_np] = p_decimal(p);
+        cmd.fx_given |= 1u << cmd.fx_np;
+        cmd.fx_np++;
+    }
+    p_time_opt(p);
+}
+
 static const char *tok_word(int c)
 {
     switch (c)
@@ -596,6 +694,8 @@ static const char *tok_word(int c)
     case TOK_DEFAULT: return "Default";
     case TOK_RANGE: return "Range";
     case TOK_COPY: return "Copy";
+    case TOK_EFFECT: return "Effect";
+    case TOK_FXLOAD: return "Load Effect";
     case TOK_WHEEL: return "Wheel";
     case TOK_NEXT: return "Next";
     case TOK_PREV: return "Prev";
@@ -625,9 +725,23 @@ static void parse(parser_t *p)
         {
         case TOK_CHAN:
             p_chanlist(p);
+            if (accept(p, TOK_EFFECT))
+            {
+                cmd.kind = K_EFFECT;
+                p_effect(p);
+                break;
+            }
             cmd.kind = peek(p) ? K_ACTIONS : K_SELECT;
             if (cmd.kind == K_ACTIONS)
                 p_actions(p);
+            break;
+        case TOK_EFFECT:
+            cmd.kind = K_EFFECT;
+            p_effect(p);
+            break;
+        case TOK_FXLOAD:
+            cmd.kind = K_FX_LOAD;
+            cmd.fx_slot = (uint8_t)p_num(p, 1, MAX_FX, 0, "effect number");
             break;
         case TOK_RECORD:
         case TOK_UPDATE:
@@ -776,6 +890,7 @@ typedef struct
     sb_t warn;
     char warnbuf[CMD_MSG_LEN];
     char tmp[CMD_MSG_LEN];
+    char info[CMD_MSG_LEN]; /* shown when there is no warning (effect parameters) */
 } ctx_t;
 
 static sb_t *tmp_sb(ctx_t *x, sb_t *sb)
@@ -1437,6 +1552,237 @@ static void do_load(ctx_t *x)
 }
 
 /* ------------------------------------------------------------------ */
+/* effects (FX.md)                                                      */
+/* ------------------------------------------------------------------ */
+
+/* a parameter value: up to 3 decimals, trailing zeros trimmed */
+static void sb_dec(sb_t *sb, double v)
+{
+    if (v < 0)
+    {
+        sb_putc(sb, '-');
+        v = -v;
+    }
+    uint32_t milli = (uint32_t)(v * 1000.0 + 0.5);
+    sb_putu(sb, milli / 1000);
+    uint32_t f = milli % 1000;
+    if (f)
+    {
+        char d[4] = {(char)('0' + f / 100), (char)('0' + f / 10 % 10), (char)('0' + f % 10), 0};
+        for (int k = 2; k > 0 && d[k] == '0'; k--)
+            d[k] = 0;
+        sb_putc(sb, '.');
+        sb_puts(sb, d);
+    }
+}
+
+static void fx_name_msg(ctx_t *x, const char *a, uint32_t slot, const char *b)
+{
+    sb_t sb;
+    tmp_sb(x, &sb);
+    sb_puts(&sb, a);
+    sb_putu(&sb, slot);
+    if (x->e->fx[slot].ok)
+    {
+        sb_puts(&sb, " (");
+        sb_puts(&sb, x->e->fx[slot].info.name);
+        sb_puts(&sb, ")");
+    }
+    sb_puts(&sb, b);
+}
+
+/* does a running instance of slot (0 = any) cover one of chans? */
+static int fx_running_on(show_engine_t *e, uint32_t slot, const uint16_t *chans, uint32_t n)
+{
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+    {
+        const fx_inst_t *f = &e->fxi[i];
+        if ((slot && f->slot != slot) || f->stopping)
+            continue;
+        for (uint32_t k = 0; k < f->n; k++)
+            for (uint32_t j = 0; j < n; j++)
+                if (f->chans[k] == chans[j])
+                    return 1;
+    }
+    return 0;
+}
+
+/* the running instance of slot whose first channel is chans[0], for showing
+ * the values '.' keeps */
+static const fx_inst_t *fx_inst_of(show_engine_t *e, uint32_t slot, uint16_t chan)
+{
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+        if (e->fxi[i].slot == slot && !e->fxi[i].stopping)
+            for (uint32_t k = 0; k < e->fxi[i].n; k++)
+                if (e->fxi[i].chans[k] == chan)
+                    return &e->fxi[i];
+    return 0;
+}
+
+static void do_effect(ctx_t *x)
+{
+    static uint16_t list[MAX_CHAN];
+    show_engine_t *e = x->e;
+    const uint16_t *chans = cmd.has_chans ? cmd.chans : e->sel;
+    uint32_t n = cmd.has_chans ? cmd.n_chans : e->sel_n;
+    uint32_t fade = cmd.has_time ? cmd.time_ms : 0;
+    uint32_t slot = cmd.fx_slot;
+
+    if (n == 0)
+    {
+        c_error(x, "no channels selected");
+        return;
+    }
+    if (slot && !e->fx[slot].src)
+    {
+        fx_name_msg(x, "Effect ", slot, " is not defined (Load Effect reads fx/NN-name.lua)");
+        c_error(x, x->tmp);
+        return;
+    }
+    if (x->exec && cmd.has_chans)
+        engine_set_selection(e, cmd.chans, cmd.n_chans);
+
+    if (cmd.fx_out)
+    {
+        if (!fx_running_on(e, slot, chans, n))
+        {
+            if (slot)
+                fx_name_msg(x, "Effect ", slot, " is not running on these channels");
+            else
+            {
+                sb_t sb;
+                sb_puts(tmp_sb(x, &sb), "no effects running on these channels");
+            }
+            c_warn(x, x->tmp);
+        }
+        if (x->exec)
+            engine_fx_stop(e, slot, chans, n, fade);
+        return;
+    }
+
+    const fx_def_t *d = &e->fx[slot];
+    if (!d->ok)
+    {
+        fx_name_msg(x, "Effect ", slot, " did not load: fix it and Load Effect again");
+        c_error(x, x->tmp);
+        return;
+    }
+    const fx_info_t *info = &d->info;
+    if (cmd.fx_np > info->n_params)
+    {
+        sb_t sb;
+        tmp_sb(x, &sb);
+        sb_puts(&sb, info->name);
+        sb_puts(&sb, " takes ");
+        sb_putu(&sb, info->n_params);
+        sb_puts(&sb, info->n_params == 1 ? " parameter" : " parameters");
+        c_error(x, x->tmp);
+        return;
+    }
+
+    /* patched channels only */
+    uint32_t m = 0, unpatched = 0;
+    for (uint32_t i = 0; i < n; i++)
+        if (engine_dev_type(e, e->chan[chans[i]]))
+            list[m++] = chans[i];
+        else
+            unpatched++;
+    if (!m)
+    {
+        c_warn(x, "no patched channels");
+        return;
+    }
+    warn_count(x, unpatched, " unpatched, skipped");
+
+    /* parameters: clamp warnings, and the hint line */
+    const fx_inst_t *run = fx_inst_of(e, slot, list[0]);
+    sb_t hint;
+    sb_init(&hint, x->info, sizeof(x->info));
+    sb_puts(&hint, info->name);
+    sb_puts(&hint, ":");
+    for (uint32_t k = 0; k < info->n_params; k++)
+    {
+        const fx_param_t *pa = &info->param[k];
+        double v = (cmd.fx_given & (1u << k)) ? cmd.fx_p[k] : run ? run->params[k] : pa->def;
+        if ((cmd.fx_given & (1u << k)) && (v < pa->min || v > pa->max))
+        {
+            v = v < pa->min ? pa->min : pa->max;
+            sb_t sb;
+            tmp_sb(x, &sb);
+            sb_puts(&sb, pa->name);
+            sb_puts(&sb, " clamped to ");
+            sb_dec(&sb, v);
+            c_warn(x, x->tmp);
+        }
+        int next = k == cmd.fx_np && !x->exec;
+        sb_puts(&hint, next ? " [" : " ");
+        sb_puts(&hint, pa->name);
+        sb_putc(&hint, ' ');
+        sb_dec(&hint, v);
+        if (pa->unit[0])
+        {
+            sb_putc(&hint, ' ');
+            sb_puts(&hint, pa->unit);
+        }
+        if (next)
+            sb_putc(&hint, ']');
+        if (k + 1 < info->n_params)
+            sb_putc(&hint, ',');
+    }
+
+    if (x->exec && engine_fx_start(e, slot, list, m, cmd.fx_p, cmd.fx_given, fade) < 0)
+        c_error(x, "too many effects running (64 at most)");
+}
+
+static void do_fx_load(ctx_t *x)
+{
+    show_engine_t *e = x->e;
+    uint32_t slot = cmd.fx_slot;
+    if (!cmd_io.fx_read)
+    {
+        c_error(x, "Load Effect reads fx/ on the host; not available here");
+        return;
+    }
+    char file[FX_FILE_LEN];
+    uint8_t *buf = 0;
+    uint32_t len = 0;
+    if (cmd_io.fx_read(slot, file, sizeof(file), &buf, &len) < 0)
+    {
+        sb_t sb;
+        tmp_sb(x, &sb);
+        sb_puts(&sb, "no fx/");
+        if (slot < 10)
+            sb_putc(&sb, '0');
+        sb_putu(&sb, slot);
+        sb_puts(&sb, "-*.lua");
+        c_error(x, x->tmp);
+        return;
+    }
+    sb_t sb;
+    sb_init(&sb, x->info, sizeof(x->info));
+    if (!x->exec)
+    {
+        sb_puts(&sb, "load fx/");
+        sb_puts(&sb, file);
+        if (e->fx[slot].src)
+            fx_name_msg(x, ", replacing Effect ", slot, ""), sb_puts(&sb, x->tmp);
+        kfree(buf);
+        return;
+    }
+    char err[FX_ERR_LEN];
+    int rc = engine_fx_define(e, slot, file, (const char *)buf, len, err, sizeof(err));
+    kfree(buf);
+    if (rc < 0)
+    {
+        c_error(x, err);
+        return;
+    }
+    fx_name_msg(x, "Effect ", slot, " loaded from ");
+    sb_puts(&sb, x->tmp);
+    sb_puts(&sb, file);
+}
+
+/* ------------------------------------------------------------------ */
 /* entry points                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -1484,6 +1830,7 @@ void cmd_eval(show_engine_t *e, const char *line, uint32_t flags, cmd_result_t *
     x.exec = (flags & CMD_EXEC) != 0;
     x.confirmed = (flags & CMD_CONFIRMED) != 0;
     x.stop = 0;
+    x.info[0] = 0;
     sb_init(&x.warn, x.warnbuf, sizeof(x.warnbuf));
     if (p.n_edits)
         c_warn(&x, "value clamped");
@@ -1531,6 +1878,12 @@ void cmd_eval(show_engine_t *e, const char *line, uint32_t flags, cmd_result_t *
     case K_COPY_CHAN:
         do_copy_chan(&x);
         break;
+    case K_EFFECT:
+        do_effect(&x);
+        break;
+    case K_FX_LOAD:
+        do_fx_load(&x);
+        break;
     default:
         break;
     }
@@ -1540,7 +1893,7 @@ void cmd_eval(show_engine_t *e, const char *line, uint32_t flags, cmd_result_t *
     r->status = x.warn.len ? CR_WARN : CR_OK;
     sb_t sb;
     sb_init(&sb, r->msg, CMD_MSG_LEN);
-    sb_puts(&sb, x.warnbuf);
+    sb_puts(&sb, x.warn.len ? x.warnbuf : x.info);
     if (x.exec)
         e->version++;
 }

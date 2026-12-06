@@ -99,6 +99,22 @@ static inline void flush_branch_predictor(void)
     isb();
 }
 
+/* Instruction cache + branch prediction on (CP15 c1 bits 12 and 11). No page
+ * tables needed, and DMA is unaffected (it only reads data). Call after any
+ * code is copied into place (IRQ vectors). Measured with pos/luatest.c: Lua
+ * 1.8x faster. The data cache stays off: it needs the MMU, and DMA buffers
+ * would then need cache maintenance. */
+static inline void icache_enable(void)
+{
+    uint32_t c;
+    invalidate_icache();
+    flush_branch_predictor();
+    asm volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(c));
+    c |= (1u << 12) | (1u << 11);
+    asm volatile("mcr p15, 0, %0, c1, c0, 0" ::"r"(c) : "memory");
+    isb();
+}
+
 static inline uint32_t read_u32(const uint8_t *p)
 {
     return p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);

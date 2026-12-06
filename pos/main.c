@@ -37,6 +37,7 @@ void notmain(void)
     pcm_dma_start(dmx_frame_buffer, bits / 8);
 
     hostlink_init(&engine, DMX_BIT_RATE / bits);
+    icache_enable(); /* after hostlink_init has copied the IRQ vectors */
     if (showfs_init() == 0) /* Save / Load slots on the SD card */
         showfs_install();
     printk("PTC ready: DMX frame %u bits\n", bits);

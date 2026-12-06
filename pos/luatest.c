@@ -83,9 +83,7 @@ void notmain(void)
     int fail = ptclua_bench(timer_get_usec);
 
     printk("\nluatest: turning on the instruction cache and branch prediction\n");
-    invalidate_icache();
-    flush_branch_predictor();
-    cp15_set_ctrl(cp15_ctrl() | CTRL_ICACHE | CTRL_BRANCH);
+    icache_enable();
     report_caches();
     fail += ptclua_bench(timer_get_usec);
 

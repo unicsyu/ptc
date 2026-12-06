@@ -1,5 +1,6 @@
 #include "irq.h"
 #include "regs.h"
+#include "mem.h"
 
 #define IRQ_PENDING1 0x2000B204u
 #define IRQ_PENDING2 0x2000B208u
@@ -16,6 +17,7 @@ void irq_attach(uint32_t n, irq_fn_t fn)
     if (!installed)
     {
         irq_vectors_install();
+        invalidate_icache(); /* the vectors are new code at 0x0 */
         installed = 1;
     }
     handlers[n] = fn;

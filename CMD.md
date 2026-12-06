@@ -206,7 +206,7 @@ Effects are Lua scripts; the format, blending and stacking are in `FX.md`.
   - `Time t` fades the effect in. On a running effect (same channels), it fades the parameters to their new values instead.
 - `Effect Out` stops every effect on the channels; `Effect n Out` only effect n. `Time t` fades out.
 - A script error, or more than 10,000 Lua instructions in one frame, stops that effect only. Its channels return to their cue/manual values.
-- Effects never change the stored values: the Live values, cues and Copy Chan see the values under the effects.
+- Effects never change the stored values: cues and Copy Chan see the values under the effects. The Live tab shows the output, in magenta where an effect drives it.
 - Show files and the link carry the effects (wire format 4): definitions with their script text, running effects, and the effects in cues. Connected, `Load Effect` reads the file on the host and sends the text to the Pi (`LM_FXDEF`), which compiles it and answers like any command. The host mirror runs the same scripts, so its view matches the stage.
 
 ### Files
@@ -244,11 +244,11 @@ The UI is in `gui/` (platform independent, 1280×720 logical, 8×16 font). Top t
 1. **Tab strip**: F1 Live, F2 Cue List, F3 Patch (sub-view shown in the label), F4 DMX Output.
 2. **Status bar**: the link (a red `OFFLINE: local engine` pill when there is no Pi, U10), current cue (`(modified)` when any manual value is set), next cue, a fade progress bar, the selection, Pi uptime and DMX frame rate.
 3. **Tab content**:
-   - **Live**: one tile per patched channel, in channel order: number (highlighted when selected), intensity (`FL` = 255, otherwise percent), color swatch and Focus, Pos in degrees. Values are red when set manually since the last cue, blue while fading up and green while fading down (F26); white otherwise.
-   - **Cue List**: number, time, value count; the current cue is highlighted with its fade progress and `modified` flag, the next cue is marked `N`.
-   - **Patch**: Channels (chan, type, address, slot range, properties) or Types (channel count, offset per property, pan/tilt range, defaults). Channels of an undefined type are shown in red (E16).
+   - **Live**: one tile per patched channel, in channel order: number (highlighted when selected), intensity (`FL` = 255, otherwise percent), color swatch and Focus, Pos in degrees. The values are the output. Values are magenta when an effect drives them (the header then says `fx`), red when set manually since the last cue, blue while fading up and green while fading down (F26); white otherwise.
+   - **Cue List**: number, time, value count (`+n fx` when the cue has effects); the current cue is highlighted with its fade progress and `modified` flag, the next cue is marked `N`.
+   - **Patch**: three sub-views, switched with Left/Right or F3: Channels (chan, type, address, slot range, properties), Types (channel count, offset per property, pan/tilt range, defaults) and Effects (the loaded definitions with their file, what they write and how, and their parameters with default and range; then the running effects in stacking order with their channels, current parameters and state: running, fading in, fading out, stopped by an error). Channels of an undefined type are shown in red (E16); a definition that doesn't compile is red.
    - **DMX Output**: all 512 slots, 32 per row, each cell colored by the channel that owns it; the owner's number marks its first slot. Overlapping fixtures are red.
-4. **Command area**: the tip or reply (green OK, yellow warn/confirm, red error, grey hint), then the line in words after `Live:` (`Confirm (Enter/Esc):` while confirming), with ◆ once executed. A line too long for the screen shows its end.
+4. **Command area**: the tip or reply (green OK, yellow warn/confirm, red error, grey hint; for Effect, the effect's parameters), then the line in words after `Live:` (`Confirm (Enter/Esc):` while confirming), with ◆ once executed. A line too long for the screen shows its end. Below it, in red, the last script error while an effect is stopped by it (until it is reloaded or stopped).
 
 Strings drawn by the GUI may carry ANSI SGR color codes (`\x1b[<n>m`, n = 0, 39, 30–37, 90–97; F27).
 

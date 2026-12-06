@@ -1703,7 +1703,7 @@ static void do_effect(ctx_t *x)
     sb_t hint;
     sb_init(&hint, x->info, sizeof(x->info));
     sb_puts(&hint, info->name);
-    sb_puts(&hint, ":");
+    sb_puts(&hint, info->n_params ? ":" : ": no parameters");
     for (uint32_t k = 0; k < info->n_params; k++)
     {
         const fx_param_t *pa = &info->param[k];

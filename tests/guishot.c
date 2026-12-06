@@ -13,6 +13,7 @@
  *   ~ MS            advance the clock and tick
  *   link STATE [uptime_ms dmx_hz]   offline booting syncing online
  *   shot NAME       write OUTDIR/NAME.ppm (OUTDIR defaults to ".")
+ * Load Effect reads <script dir>/fx/NN-*.lua.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,7 @@
 #include "keys.h"
 #include "gui_config.h"
 #include "gui_engine.h"
+#include "fxdir.h"
 
 static uint32_t fb[RAW_FB_W * RAW_FB_H];
 static show_engine_t eng;
@@ -32,6 +34,12 @@ static gui_t gui;
 static uint32_t now = 1000;
 static const char *outdir = ".";
 static int failures;
+static char fx_dir[1024] = "fx"; /* <script dir>/fx */
+
+static int shot_fx_read(uint32_t slot, char *file, uint32_t filesz, uint8_t **buf, uint32_t *len)
+{
+    return fx_read_dir(fx_dir, slot, file, filesz, buf, len);
+}
 
 void render_put_pixel(int x, int y, uint32_t color)
 {
@@ -118,6 +126,10 @@ int main(int argc, char **argv)
         printf("cannot open %s\n", argv[1]);
         return 1;
     }
+    const char *slash = strrchr(argv[1], '/');
+    if (slash)
+        snprintf(fx_dir, sizeof(fx_dir), "%.*s/fx", (int)(slash - argv[1]), argv[1]);
+    cmd_io.fx_read = shot_fx_read; /* Load Effect reads <script dir>/fx/ */
     engine_init(&eng);
     cmdline_init(&cl);
     gui_init(&gui);

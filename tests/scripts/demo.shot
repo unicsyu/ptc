@@ -52,3 +52,23 @@ key ENTER
 key F10
 link online 754000 44
 shot 11-online-error
+# effects (scripts/fx): load, run on the pars, the Effects view, a script error
+key F10
+link offline
+> E1
+> E2
+> E3
+> c11t30e1 70
+> c11t20e2 25
+~ 200
+key F1
+shot 12-live-effects
+key F3
+key RIGHT
+key RIGHT
+shot 13-patch-effects
+type c21e3
+key ENTER
+~ 300
+key F1
+shot 14-effect-error

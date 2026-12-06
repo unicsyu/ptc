@@ -229,6 +229,9 @@ int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
         w_u32(&w, elapsed(now, x->lvl_start_ms));
         w_u32(&w, remaining(now, x->lvl_end_ms));
     }
+    uint32_t ml = strlen(e->fx_msg);
+    w_u8(&w, (uint8_t)ml);
+    w_bytes(&w, e->fx_msg, ml);
     return w.err ? -1 : (int)w.len;
 }
 
@@ -442,6 +445,11 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
             if (x->lvl_from > 1000 || x->lvl_to > 1000)
                 return fail(e);
         }
+        uint32_t ml = r_u8(&r);
+        if (ml >= sizeof(e->fx_msg))
+            return fail(e);
+        r_bytes(&r, e->fx_msg, ml);
+        e->fx_msg[ml] = 0;
     }
     if (r.err || r.pos != len)
         return fail(e);

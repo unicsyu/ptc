@@ -23,6 +23,7 @@
  *   u16 n_inst    { u8 slot u8 flags(1 stopping, 2 failed) u16 n u16 chan[n]
  *                   f64 params[8] f64 p_from[8] u32 p_elapsed u32 p_remaining
  *                   u32 start_elapsed u16 lvl_from u16 lvl_to u32 lvl_elapsed u32 lvl_remaining }
+ *   u8 msg_len msg[msg_len]   (the last effect error, for the screen)
  *   f64 = the IEEE-754 bits as two u32, low word first. Times are relative to
  *   the sender's clock, like fades. Scripts are compiled again on receive.
  */

@@ -22,6 +22,14 @@ typedef enum
 
 typedef enum
 {
+    PV_CHANNELS,
+    PV_TYPES,
+    PV_EFFECTS,
+    PV_COUNT
+} gui_patch_view_t;
+
+typedef enum
+{
     LINK_OFFLINE,   /* no Pi: commands run on the local engine (F20) */
     LINK_BOOTING,   /* F12 pressed, bootloader running */
     LINK_SYNCING,   /* connected, waiting for the first full state */
@@ -39,9 +47,9 @@ typedef struct
 typedef struct
 {
     gui_tab_t tab;
-    uint8_t patch_types;  /* Patch tab sub-view: 0 = channels, 1 = types */
+    uint8_t patch_view;   /* Patch tab sub-view: PV_CHANNELS, PV_TYPES, PV_EFFECTS */
     uint8_t debug_keys;   /* F10: show the raw key bytes under the command line */
-    int32_t scroll[TAB_COUNT + 1]; /* first visible row; [TAB_COUNT] = patch types */
+    int32_t scroll[TAB_COUNT + PV_COUNT - 1]; /* first visible row; patch sub-views after TAB_COUNT */
     int32_t page_rows;    /* rows visible in the current tab at the last render */
     gui_link_t link;
     const char *modal; /* when set, a centered prompt box ('\n' separates lines) */

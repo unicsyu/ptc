@@ -6,8 +6,10 @@
  *   y  52  tab content
  *   y 640  command area                   tip / reply, command line, raw keys (F10)
  *
- * Live tab color code (F26): red = manual value, blue = fading up, green =
- * fading down, white = unchanged; selected channel numbers are highlighted.
+ * Live tab color code (F26): magenta = driven by an effect (the value shown is
+ * the output), red = manual value, blue = fading up, green = fading down,
+ * white = unchanged; selected channel numbers are highlighted, and channels
+ * with an effect have "fx" in their header.
  */
 #include "gui_engine.h"
 #include "gui_config.h"
@@ -35,6 +37,7 @@
 #define C_OFFLINE_BG 0xA01818
 #define C_ONLINE_BG 0x1A7A2A
 #define C_BUSY_BG 0x8A6A00
+#define C_FX 0xE070FF
 
 /* ---- layout ---- */
 #define FW GUI_FONT_W
@@ -118,6 +121,8 @@ static uint32_t status_color(cmd_status_t s)
  * count); otherwise a manual value stays red until the next cue. */
 static uint32_t prop_color(const device_t *d, uint32_t mask)
 {
+    if (d->fx_mask & mask)
+        return C_FX;
     uint32_t fading = d->fading & mask;
     for (int p = 0; p < PROP_COUNT; p++)
         if ((fading & (1u << p)) && d->fade[p].target != d->fade[p].start)
@@ -129,7 +134,7 @@ static uint32_t prop_color(const device_t *d, uint32_t mask)
 
 static uint32_t scroll_slot(const gui_t *g)
 {
-    return g->tab == TAB_PATCH && g->patch_types ? TAB_COUNT : (uint32_t)g->tab;
+    return g->tab == TAB_PATCH && g->patch_view ? TAB_COUNT + g->patch_view - 1 : (uint32_t)g->tab;
 }
 
 /* Clamp the current tab's scroll for `total` rows with `visible` on screen. */
@@ -179,7 +184,7 @@ int gui_key(gui_t *g, int key)
     {
         gui_tab_t t = (gui_tab_t)(key - KEY_F(1));
         if (t == TAB_PATCH && g->tab == TAB_PATCH)
-            g->patch_types = !g->patch_types; /* F3 again: other sub-view */
+            g->patch_view = (uint8_t)((g->patch_view + 1) % PV_COUNT); /* F3 again: next sub-view */
         g->tab = t;
         return 1;
     }
@@ -189,7 +194,10 @@ int gui_key(gui_t *g, int key)
     case KEY_LEFT:
     case KEY_RIGHT:
         if (g->tab == TAB_PATCH)
-            g->patch_types = key == KEY_RIGHT;
+        {
+            int v = (int)g->patch_view + (key == KEY_RIGHT ? 1 : -1);
+            g->patch_view = (uint8_t)clampi(v, 0, PV_COUNT - 1);
+        }
         return 1;
     case KEY_UP:
         *s -= 1;
@@ -223,7 +231,10 @@ static void render_tabs(gui_t *g)
         sb_puts(&sb, " ");
         sb_puts(&sb, tab_names[t]);
         if (t == TAB_PATCH)
-            sb_puts(&sb, g->patch_types ? ": Types" : ": Channels");
+        {
+            static const char *pv[PV_COUNT] = {": Channels", ": Types", ": Effects"};
+            sb_puts(&sb, pv[g->patch_view]);
+        }
         int w = gui_text_width(buf) + 2 * FW;
         int active = (int)g->tab == t;
         if (active)
@@ -403,6 +414,8 @@ static void render_tile(show_engine_t *e, uint32_t chan, device_t *d, int x, int
     sb_init(&sb, buf, sizeof(buf));
     sb_putu(&sb, chan);
     gui_draw_string(buf, x + 4, y, sel ? C_SEL_FG : C_DIM);
+    if (d->fx_mask)
+        text_right("fx", x, TILE_W - 4, y, sel ? C_SEL_FG : C_FX);
     y += FH;
     gui_draw_rect(x, y, TILE_W, 3 * FH, C_PANEL);
 
@@ -420,7 +433,7 @@ static void render_tile(show_engine_t *e, uint32_t chan, device_t *d, int x, int
     if (engine_has_prop(t, P_DIM))
     {
         sb_init(&sb, buf, sizeof(buf));
-        sb_intensity(&sb, d->val[P_DIM]);
+        sb_intensity(&sb, engine_out(d, P_DIM));
         text_right(buf, x, TILE_W - 4, y, prop_color(d, 1u << P_DIM));
     }
     else
@@ -432,10 +445,10 @@ static void render_tile(show_engine_t *e, uint32_t chan, device_t *d, int x, int
     if (engine_has_prop(t, P_RED) || engine_has_prop(t, P_GREEN) || engine_has_prop(t, P_BLUE) ||
         engine_has_prop(t, P_WHITE))
     {
-        uint32_t w = d->val[P_WHITE], rgb = 0;
+        uint32_t w = engine_out(d, P_WHITE), rgb = 0;
         for (int k = 0; k < 3; k++)
         {
-            uint32_t v = d->val[P_RED + k] + w;
+            uint32_t v = engine_out(d, (prop_t)(P_RED + k)) + w;
             rgb = (rgb << 8) | (v > 255 ? 255 : v);
         }
         int wi = engine_wheel_pick(t, d);
@@ -452,7 +465,7 @@ static void render_tile(show_engine_t *e, uint32_t chan, device_t *d, int x, int
     if (engine_has_prop(t, P_FOCUS))
     {
         sb_init(&sb, buf, sizeof(buf));
-        sb_putu(&sb, pct(d->val[P_FOCUS]));
+        sb_putu(&sb, pct(engine_out(d, P_FOCUS)));
         text_right(buf, x, TILE_W - 4, y, prop_color(d, 1u << P_FOCUS));
     }
     y += FH;
@@ -461,9 +474,9 @@ static void render_tile(show_engine_t *e, uint32_t chan, device_t *d, int x, int
     if (engine_has_prop(t, P_PAN) || engine_has_prop(t, P_TILT))
     {
         sb_init(&sb, buf, sizeof(buf));
-        sb_putu(&sb, degrees(d->val[P_PAN], t->pan_range));
+        sb_putu(&sb, degrees(engine_out(d, P_PAN), t->pan_range));
         sb_putc(&sb, '/');
-        sb_putu(&sb, degrees(d->val[P_TILT], t->tilt_range));
+        sb_putu(&sb, degrees(engine_out(d, P_TILT), t->tilt_range));
         text_right(buf, x, TILE_W - 4, y, prop_color(d, (1u << P_PAN) | (1u << P_TILT)));
     }
 }
@@ -560,6 +573,12 @@ static void render_cues(gui_t *g, show_engine_t *e)
         gui_draw_string(buf, cx[2], ry, fg);
         sb_init(&sb, buf, sizeof(buf));
         sb_putu(&sb, c->n_vals);
+        if (c->n_fx)
+        {
+            sb_puts(&sb, GUI_SGR("95") " +");
+            sb_putu(&sb, c->n_fx);
+            sb_puts(&sb, " fx");
+        }
         gui_draw_string(buf, cx[3], ry, fg);
 
         if (cur)
@@ -587,10 +606,23 @@ static const char *prop_short[PROP_COUNT] = {"Int", "R", "G", "B", "W", "Pan", "
 
 static void render_patch_header(gui_t *g)
 {
-    int y = CONTENT_Y;
-    gui_draw_string(g->patch_types ? " Channels " : GUI_SGR("93") "[Channels]", MARGIN, y, C_DIM);
-    gui_draw_string(g->patch_types ? GUI_SGR("93") "[Types]" : " Types ", MARGIN + 12 * FW, y, C_DIM);
-    gui_draw_string("Left/Right or F3 to switch", MARGIN + 22 * FW, y, C_FAINT);
+    static const char *names[PV_COUNT] = {"Channels", "Types", "Effects"};
+    int y = CONTENT_Y, x = MARGIN;
+    for (int v = 0; v < PV_COUNT; v++)
+    {
+        char buf[32];
+        sb_t sb;
+        sb_init(&sb, buf, sizeof(buf));
+        if (v == g->patch_view)
+            sb_puts(&sb, GUI_SGR("93") "[");
+        else
+            sb_putc(&sb, ' ');
+        sb_puts(&sb, names[v]);
+        sb_puts(&sb, v == g->patch_view ? "]" : " ");
+        gui_draw_string(buf, x, y, C_DIM);
+        x += ((int)strlen(names[v]) + 3) * FW;
+    }
+    gui_draw_string("Left/Right or F3 to switch", x + FW, y, C_FAINT);
 }
 
 static void render_patch_channels(gui_t *g, show_engine_t *e)
@@ -748,6 +780,225 @@ static void render_patch_types(gui_t *g, show_engine_t *e)
     }
 }
 
+/* Channel list with ascending runs collapsed: "1-5 7 12-10" */
+static void sb_chans(sb_t *sb, const uint16_t *c, uint32_t n, uint32_t max_len)
+{
+    uint32_t i = 0;
+    while (i < n)
+    {
+        if (sb->len > max_len)
+        {
+            sb_puts(sb, " ...");
+            return;
+        }
+        uint32_t j = i;
+        while (j + 1 < n && c[j + 1] == c[j] + 1)
+            j++;
+        if (i)
+            sb_putc(sb, ' ');
+        sb_putu(sb, c[i]);
+        if (j > i)
+        {
+            sb_putc(sb, '-');
+            sb_putu(sb, c[j]);
+        }
+        i = j + 1;
+    }
+}
+
+/* a parameter value with up to 2 decimals */
+static void sb_num(sb_t *sb, double v)
+{
+    if (v < 0)
+    {
+        sb_putc(sb, '-');
+        v = -v;
+    }
+    uint32_t c = (uint32_t)(v * 100.0 + 0.5);
+    sb_putu(sb, c / 100);
+    if (c % 100)
+    {
+        sb_putc(sb, '.');
+        sb_putc(sb, (char)('0' + c / 10 % 10));
+        if (c % 10)
+            sb_putc(sb, (char)('0' + c % 10));
+    }
+}
+
+static void sb_slot_name(sb_t *sb, show_engine_t *e, uint32_t slot)
+{
+    sb_putu(sb, slot);
+    sb_putc(sb, ' ');
+    sb_puts(sb, e->fx[slot].ok ? e->fx[slot].info.name : e->fx[slot].src ? "(not loaded)" : "(empty)");
+}
+
+/* Patch > Effects (FX.md §9): the loaded definitions, then the running
+ * effects in stacking order. One scrolling list of rows. */
+static void render_patch_effects(gui_t *g, show_engine_t *e)
+{
+    static const char *mode_names[] = {"", "add", "replace", "scale"};
+    int y0 = CONTENT_Y + ROW_H + 4;
+    int visible = (CMD_Y - 4 - y0) / ROW_H;
+
+    uint32_t ndef = 0;
+    for (uint32_t s = 1; s <= MAX_FX; s++)
+        ndef += e->fx[s].src != 0;
+    /* rows: title, column header, defs (or a hint), blank, title, header, instances (or a hint) */
+    int total = 2 + (ndef ? (int)ndef : 1) + 1 + 2 + (e->n_fxi ? (int)e->n_fxi : 1);
+    int first = scroll_rows(g, total, visible);
+    scroll_hint(first, visible, total);
+
+    int row = 0;
+#define ROW_Y (y0 + (row - first) * ROW_H)
+#define SHOWN (row >= first && row < first + visible)
+    char buf[200];
+    sb_t sb;
+
+    /* definitions */
+    if (SHOWN)
+        gui_draw_string(GUI_SGR("93") "Definitions" GUI_SGR("0") "  (Load Effect n reads fx/NN-name.lua)", MARGIN, ROW_Y,
+                        C_TEXT);
+    row++;
+    if (SHOWN)
+    {
+        gui_draw_string("Effect", MARGIN, ROW_Y, C_DIM);
+        gui_draw_string("File", 176, ROW_Y, C_DIM);
+        gui_draw_string("Writes", 368, ROW_Y, C_DIM);
+        gui_draw_string("Parameters (default, min-max)", 640, ROW_Y, C_DIM);
+    }
+    row++;
+    if (!ndef)
+    {
+        if (SHOWN)
+            gui_draw_string("No effects loaded: put a script in fx/ (e.g. fx/01-wave.lua) and type E1", MARGIN, ROW_Y,
+                            C_DIM);
+        row++;
+    }
+    for (uint32_t s = 1; s <= MAX_FX; s++)
+    {
+        const fx_def_t *d = &e->fx[s];
+        if (!d->src)
+            continue;
+        if (!SHOWN)
+        {
+            row++;
+            continue;
+        }
+        int y = ROW_Y;
+        sb_init(&sb, buf, sizeof(buf));
+        sb_slot_name(&sb, e, s);
+        gui_draw_string(buf, MARGIN, y, d->ok ? C_TEXT : C_ERR);
+        gui_draw_string(d->file, 176, y, C_DIM);
+        if (!d->ok)
+            gui_draw_string("does not compile here: fix the file and Load Effect again", 368, y, C_ERR);
+        else
+        {
+            sb_init(&sb, buf, sizeof(buf));
+            for (int p = 0; p < PROP_COUNT; p++)
+                if (d->info.mode[p])
+                {
+                    sb_puts(&sb, prop_short[p]);
+                    sb_putc(&sb, ' ');
+                    sb_puts(&sb, mode_names[d->info.mode[p]]);
+                    sb_puts(&sb, "  ");
+                }
+            gui_draw_string(buf, 368, y, C_TEXT);
+            sb_init(&sb, buf, sizeof(buf));
+            for (int k = 0; k < d->info.n_params; k++)
+            {
+                const fx_param_t *pa = &d->info.param[k];
+                if (k)
+                    sb_puts(&sb, ",  ");
+                sb_puts(&sb, pa->name);
+                sb_putc(&sb, ' ');
+                sb_num(&sb, pa->def);
+                if (pa->unit[0])
+                {
+                    sb_putc(&sb, ' ');
+                    sb_puts(&sb, pa->unit);
+                }
+                if (pa->min > -1e8 && pa->max < 1e8)
+                {
+                    sb_puts(&sb, GUI_SGR("90") " ");
+                    sb_num(&sb, pa->min);
+                    sb_putc(&sb, '-');
+                    sb_num(&sb, pa->max);
+                    sb_puts(&sb, GUI_SGR("0"));
+                }
+            }
+            if (!d->info.n_params)
+                sb_puts(&sb, GUI_SGR("90") "none");
+            gui_draw_string(buf, 640, y, C_TEXT);
+        }
+        row++;
+    }
+    row++; /* blank */
+
+    /* running effects */
+    if (SHOWN)
+        gui_draw_string(GUI_SGR("93") "Running" GUI_SGR("0") "  (stacking order: later ones apply on top)", MARGIN,
+                        ROW_Y, C_TEXT);
+    row++;
+    if (SHOWN)
+    {
+        gui_draw_string("Effect", MARGIN, ROW_Y, C_DIM);
+        gui_draw_string("Channels", 176, ROW_Y, C_DIM);
+        gui_draw_string("Parameters now", 640, ROW_Y, C_DIM);
+        gui_draw_string("State", 1080, ROW_Y, C_DIM);
+    }
+    row++;
+    if (!e->n_fxi)
+    {
+        if (SHOWN)
+            gui_draw_string("None. Start one with Chan ... Effect n (e.g. c1t8e1), stop with Effect Out (eo)", MARGIN,
+                            ROW_Y, C_DIM);
+        row++;
+    }
+    for (uint32_t i = 0; i < e->n_fxi; i++, row++)
+    {
+        if (!SHOWN)
+            continue;
+        const fx_inst_t *x = &e->fxi[i];
+        const fx_def_t *d = &e->fx[x->slot];
+        int y = ROW_Y;
+        uint32_t fg = x->failed ? C_ERR : x->stopping ? C_DIM : C_FX;
+        sb_init(&sb, buf, sizeof(buf));
+        sb_slot_name(&sb, e, x->slot);
+        gui_draw_string(buf, MARGIN, y, fg);
+        sb_init(&sb, buf, sizeof(buf));
+        sb_chans(&sb, x->chans, x->n, 50);
+        gui_draw_string(buf, 176, y, C_TEXT);
+        sb_init(&sb, buf, sizeof(buf));
+        double pv[FX_MAX_PARAMS];
+        engine_fx_params(x, e->now_ms, pv);
+        for (int k = 0; d->ok && k < d->info.n_params; k++)
+        {
+            if (k)
+                sb_puts(&sb, ", ");
+            sb_puts(&sb, d->info.param[k].name);
+            sb_putc(&sb, ' ');
+            sb_num(&sb, pv[k]);
+        }
+        gui_draw_string(buf, 640, y, C_TEXT);
+        sb_init(&sb, buf, sizeof(buf));
+        uint32_t lvl = x->lvl_to;
+        int fading = x->lvl_end_ms != x->lvl_start_ms && (int32_t)(e->now_ms - x->lvl_end_ms) < 0;
+        if (x->failed)
+            sb_puts(&sb, "stopped: error");
+        else if (x->stopping)
+            sb_puts(&sb, "fading out");
+        else if (fading && lvl == 1000)
+            sb_puts(&sb, "fading in");
+        else if (!d->ok)
+            sb_puts(&sb, "not loaded");
+        else
+            sb_puts(&sb, "running");
+        gui_draw_string(buf, 1080, y, x->failed ? C_ERR : C_TEXT);
+    }
+#undef ROW_Y
+#undef SHOWN
+}
+
 /* ---- F4 DMX Output ---- */
 
 #define OWNER_CONFLICT 0xFFFF
@@ -810,7 +1061,7 @@ static void render_dmx(gui_t *g, show_engine_t *e)
 
 /* ---- command area ---- */
 
-static void render_cmdline(gui_t *g, cmdline_t *cl)
+static void render_cmdline(gui_t *g, show_engine_t *e, cmdline_t *cl)
 {
     gui_draw_rect(0, CMD_Y, RAW_FB_W, RAW_FB_H - CMD_Y, C_PANEL);
     gui_draw_rect(0, CMD_Y, RAW_FB_W, 1, C_LINE);
@@ -875,6 +1126,15 @@ static void render_cmdline(gui_t *g, cmdline_t *cl)
         sb_puts(&sb, "|");
         gui_draw_string(raw, MARGIN, y + 22, C_FAINT);
     }
+    /* an effect stopped by a script error: say so until it is reloaded or stopped */
+    else if (e->fx_msg[0])
+    {
+        int failed = 0;
+        for (uint32_t i = 0; i < e->n_fxi; i++)
+            failed |= e->fxi[i].failed;
+        if (failed)
+            gui_draw_string(e->fx_msg, MARGIN, y + 22, C_ERR);
+    }
 }
 
 /* A centered box with one line per '\n'; the first line is the title. */
@@ -928,8 +1188,10 @@ void gui_render(gui_t *g, show_engine_t *e, cmdline_t *cl)
     case TAB_CUES: render_cues(g, e); break;
     case TAB_PATCH:
         render_patch_header(g);
-        if (g->patch_types)
+        if (g->patch_view == PV_TYPES)
             render_patch_types(g, e);
+        else if (g->patch_view == PV_EFFECTS)
+            render_patch_effects(g, e);
         else
             render_patch_channels(g, e);
         break;
@@ -937,7 +1199,7 @@ void gui_render(gui_t *g, show_engine_t *e, cmdline_t *cl)
     default: break;
     }
     if (cl)
-        render_cmdline(g, cl);
+        render_cmdline(g, e, cl);
     if (g->modal)
         render_modal(g->modal);
 }

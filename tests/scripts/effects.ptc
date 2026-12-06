@@ -213,3 +213,17 @@ reset
 ~ 40
 ? dmx 2 241
 ? fx 1
+
+# flash with propdelay: each channel flashes 0.5 s after the one before, in selection order
+> c1t4a0
+> c3+1e5 1 100 0.5
+= ok
+=~ propdelay 0.5 s
+~ 40
+# t = 0.04: chan 3 (first) flashing, chan 1 (second) not yet
+? dmx 3 235
+? dmx 1 0
+~ 500
+# t = 0.54: chan 3 at (0.46)^2 = 21.2 %, chan 1 at (0.96)^2 = 92.2 %
+? dmx 3 54
+? dmx 1 235

@@ -11,6 +11,7 @@
  *   type keys       type each byte as a key
  *   key NAME        ENTER ESC BKSP PGUP PGDN UP DOWN LEFT RIGHT PAGEF PAGEB PAUSE F1..F12
  *   ~ MS            advance the clock and tick
+ *   op HEX...       a live operation (engine.h LO_*, as a control surface sends it)
  *   link STATE [uptime_ms dmx_hz]   offline booting syncing online
  *   shot NAME       write OUTDIR/NAME.ppm (OUTDIR defaults to ".")
  * Load Effect reads <script dir>/fx/NN-*.lua.
@@ -172,6 +173,20 @@ int main(int argc, char **argv)
             }
             else
                 press(k);
+        }
+        else if (!strncmp(line, "op ", 3))
+        {
+            uint8_t op[16];
+            uint32_t n = 0;
+            char *p = line + 3, *q;
+            for (unsigned long v; n < sizeof(op) && (v = strtoul(p, &q, 16), q != p); p = q)
+                op[n++] = (uint8_t)v;
+            eng.now_ms = now;
+            if (engine_op(&eng, op, n) < 0)
+            {
+                printf("op failed: %s\n", line);
+                failures++;
+            }
         }
         else if (!strncmp(line, "~ ", 2))
         {

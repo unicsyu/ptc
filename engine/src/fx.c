@@ -740,3 +740,44 @@ void engine_fx_tick(show_engine_t *e)
         }
     }
 }
+
+/* ---- manual crossfade (engine_xfade) ---- */
+
+static int xf_span(uint32_t s, uint32_t e, uint32_t start)
+{
+    return s == start && e == start + XF_SPAN_MS;
+}
+
+void engine_fx_xf_anchor(show_engine_t *e, uint32_t from, uint32_t to)
+{
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+    {
+        fx_inst_t *x = &e->fxi[i];
+        if (xf_span(x->lvl_start_ms, x->lvl_end_ms, from))
+            x->lvl_start_ms = to, x->lvl_end_ms = to + XF_SPAN_MS;
+        if (xf_span(x->p_start_ms, x->p_end_ms, from))
+            x->p_start_ms = to, x->p_end_ms = to + XF_SPAN_MS;
+    }
+}
+
+void engine_fx_xf_freeze(show_engine_t *e, uint32_t start)
+{
+    uint32_t now = e->now_ms;
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+    {
+        fx_inst_t *x = &e->fxi[i];
+        if (xf_span(x->lvl_start_ms, x->lvl_end_ms, start))
+        {
+            /* fading out: gone; fading in: stays where it is */
+            uint32_t l = x->stopping ? 0 : inst_level(x, now);
+            x->lvl_from = x->lvl_to = (uint16_t)l;
+            x->lvl_start_ms = x->lvl_end_ms = now;
+        }
+        if (xf_span(x->p_start_ms, x->p_end_ms, start))
+        {
+            double cur[FX_MAX_PARAMS];
+            engine_fx_params(x, now, cur);
+            set_params(x, now, cur);
+        }
+    }
+}

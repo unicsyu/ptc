@@ -82,3 +82,12 @@ shot 14-effect-error
 ~ 300
 key F2
 shot 15-cues-effects
+# a control surface: the master fader 45% of the way to cue 10, and blackout
+> c11t30af
+> rq10T3
+> g9T0
+~ 100
+op 03 00 c2 01
+op 04 01
+~ 100
+shot 16-master-blackout

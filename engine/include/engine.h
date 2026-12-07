@@ -33,6 +33,7 @@
 #define FX_PERIOD_MS 30     /* effects are computed every 30 ms (about one DMX frame) */
 #define FX_BUDGET 10000     /* Lua instructions per render call */
 #define FX_ARENA (256u * 1024u)
+#define XF_SPAN_MS 600000u  /* a manual crossfade is a Goto this long, pinned to the fader (engine_xfade) */
 #define DEFAULT_PAN_RANGE 540
 #define DEFAULT_TILT_RANGE 270
 
@@ -179,6 +180,15 @@ typedef struct show_engine
     uint8_t fx_manual;            // effects started/stopped by hand since the last cue
     char fx_msg[FX_ERR_LEN];      // last effect error, for the status line
     uint32_t fx_msg_seq;          // bumped with each new message
+
+    uint8_t blackout;             // output: intensity 0 (dim, or R/G/B/W without a dimmer); values untouched
+    /* Manual crossfade (master fader): a Goto with XF_SPAN_MS fades whose
+     * progress is xf_pos/1000 instead of the clock. Its fades start at xf_start. */
+    uint8_t xf_active;
+    uint8_t xf_dir;               // 0 = forward (next cue), 1 = back (previous cue)
+    uint16_t xf_pos;              // 0..1000
+    uint32_t xf_start;
+    uint32_t xf_from_cue;         // the current cue before it began
 } show_engine_t;
 
 /* lifecycle */
@@ -213,6 +223,29 @@ int engine_copy_cue(show_engine_t *e, uint32_t from, uint32_t to); // `to` is ov
 int engine_patch(show_engine_t *e, uint32_t chan, uint32_t type, uint32_t address);
 void engine_unpatch(show_engine_t *e, uint32_t chan);
 
+/* Manual crossfade, `pos` 0..1000. The first call with pos > 0 starts a Goto
+ * to the next cue (dir 0) or the previous one (dir 1); later calls move it;
+ * reaching 1000 completes it. Returns -1 if there is no cue that way. */
+int engine_xfade(show_engine_t *e, uint32_t dir, uint32_t pos);
+/* Pin the crossfade's fades to xf_pos at now (the tick calls it; so does
+ * deserialize). */
+void engine_xf_anchor(show_engine_t *e);
+/* Stop a crossfade where it is (a Goto interrupts it). */
+void engine_xf_freeze(show_engine_t *e);
+
+/* Live operations (control surfaces, engine/src/liveop.c): small binary
+ * records applied to the engine on the Pi (LM_OP) and to the host's mirror.
+ * Returns 0, or -1 if malformed. */
+enum
+{
+    LO_LEVEL = 1, /* u16 chan, u8 value: intensity by hand (manual, like c n a v) */
+    LO_SELECT,    /* u16 chan, u8 mode: 0 = only this one, 1 = toggle it in the selection */
+    LO_XFADE,     /* u8 dir, u16 pos: engine_xfade */
+    LO_BLACKOUT,  /* u8 on */
+    LO_NUDGE,     /* u8 prop, i16 delta: add to prop on every selected channel (manual) */
+};
+int engine_op(show_engine_t *e, const uint8_t *op, uint32_t len);
+
 /* effects (engine/src/fx.c, FX.md) */
 /* Define slot from source text; on error the slot keeps its old script and
  * -1 is returned with the message in err. */
@@ -245,6 +278,9 @@ void engine_cue_fx_free(cue_t *c);
 int engine_cue_fx_copy(cue_t *dst, const cue_t *src); // -1 on OOM, dst unchanged
 /* parameters of x at now (mid-fade values) */
 void engine_fx_params(const fx_inst_t *x, uint32_t now, double *out);
+/* crossfade: move fades that start at `from` (span XF_SPAN_MS) to start at `to` / stop them where they are */
+void engine_fx_xf_anchor(show_engine_t *e, uint32_t from, uint32_t to);
+void engine_fx_xf_freeze(show_engine_t *e, uint32_t start);
 void engine_fx_clear_all(show_engine_t *e); // drop definitions and instances, keep the Lua state
 void engine_fx_free(show_engine_t *e); // drop definitions, instances and the Lua state
 uint8_t engine_out(const device_t *d, prop_t p); // what goes to DMX: fx value or val

@@ -302,6 +302,24 @@ int main(void)
     CHECK(pi_eng.dmx[300] == 0 && mirror.dmx[300] == 0 && mirror.n_fxi == 0, "stopped on both");
     cmd_io.fx_read = 0;
 
+    printf("live operations (OP, control surfaces)\n");
+    got.results = 0;
+    CHECK(linkhost_op(&lh, (uint8_t[]){LO_LEVEL, 7, 0, 200}, 4) >= 0, "send a level");
+    run(300);
+    CHECK(pi_eng.chan[7]->val[P_DIM] == 200 && pi_eng.dmx[300] == 200, "the Pi applies it (%u)",
+          pi_eng.chan[7]->val[P_DIM]);
+    CHECK(mirror.chan[7]->val[P_DIM] == 200 && (mirror.chan[7]->manual & 1), "the next STATE brings it back");
+    CHECK(got.results == 0, "no RESULT for an OP");
+    linkhost_op(&lh, (uint8_t[]){LO_BLACKOUT, 1}, 2);
+    run(300);
+    CHECK(pi_eng.blackout && mirror.blackout && pi_eng.dmx[300] == 0 && pi_eng.chan[7]->val[P_DIM] == 200,
+          "blackout on both, the value kept");
+    uint32_t v = pi_eng.version;
+    linkhost_op(&lh, (uint8_t[]){LO_LEVEL, 0xff, 0x03, 9}, 4); /* channel 1023 */
+    linkhost_op(&lh, (uint8_t[]){0x7f}, 1);
+    run(300);
+    CHECK(pi_eng.version == v, "bad OPs are ignored");
+
     engine_fx_free(&pi_eng);
     engine_fx_free(&mirror);
     engine_reset(&pi_eng);

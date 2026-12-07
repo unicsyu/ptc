@@ -232,6 +232,14 @@ int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
     uint32_t ml = strlen(e->fx_msg);
     w_u8(&w, (uint8_t)ml);
     w_bytes(&w, e->fx_msg, ml);
+
+    /* format 5: blackout and the manual crossfade */
+    w_u8(&w, e->blackout);
+    w_u8(&w, e->xf_active);
+    w_u8(&w, e->xf_dir);
+    w_u16(&w, e->xf_pos);
+    w_u32(&w, elapsed(e->now_ms, e->xf_start));
+    w_u32(&w, e->xf_from_cue);
     return w.err ? -1 : (int)w.len;
 }
 
@@ -450,6 +458,17 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
             return fail(e);
         r_bytes(&r, e->fx_msg, ml);
         e->fx_msg[ml] = 0;
+    }
+    if (format >= 5)
+    {
+        e->blackout = r_u8(&r) ? 1 : 0;
+        e->xf_active = r_u8(&r) ? 1 : 0;
+        e->xf_dir = r_u8(&r) ? 1 : 0;
+        e->xf_pos = r_u16(&r);
+        e->xf_start = now - r_u32(&r);
+        e->xf_from_cue = r_u32(&r);
+        if (e->xf_pos > 1000)
+            return fail(e);
     }
     if (r.err || r.pos != len)
         return fail(e);

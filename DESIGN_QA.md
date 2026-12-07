@@ -883,3 +883,17 @@ Asked in chat on the `FX.md` draft. The answers, as recorded in `FX.md` §10:
 - **Keeping a parameter:** a lone `.` keeps its current value (`e1 . 80`).
 - Still open: blend modes (Q2), keys (Q7), chase order beyond selection order (Q8).
 - **Follow-up, same day:** blend modes add / replace / scale per property (Q2), keys `e` Effect and `E` Load Effect (Q7), and selection order is the effect order (Q8). All FX questions are now answered.
+
+---
+
+# Control surface: first decisions (2026-12-06)
+
+Asked in chat; the X-Touch in Mackie Control mode (bidirectional, touch-sensing motor faders, scribble strips addressable by SysEx), on the host first, the Pi later over the existing USB-MIDI driver (`../launchpad`).
+- **Faders:** both channel banks and the selection, switched by Global View.
+- **Master fader:** a manual crossfade to the next cue; Flip runs it backwards (to the previous cue). After completing, the motor returns it to 0 on release (chosen as the default, not objected to).
+- **Transport:** Fast forward = Next, Rewind = Prev, Play = Bump, Stop = Blackout (toggle), Record = Update.
+- **Jog wheel:** pan of the selection; tilt when Scrub is on.
+- **Scribble strips:** used (channel, level, live color as backlight).
+- **Knobs:** later; the wish is that they follow the fader assignment (to be discussed).
+- Faders don't go through the command line (it would change the selection): live operations (`LO_*`) carry them, as a link frame (OP) and on the mirror.
+

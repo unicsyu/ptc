@@ -290,6 +290,10 @@ void linkpi_rx(link_pi_t *lp, const uint8_t *bytes, uint32_t n)
         case LM_STATE_REQ: lp->state_dirty = 1; break;
         case LM_UPLOAD: handle_upload(lp, &f); break;
         case LM_FXDEF: handle_fxdef(lp, &f); break;
+        case LM_OP: /* a control surface: no RESULT, the next STATE shows it */
+            if (engine_op(lp->e, f.payload, f.len) == 0)
+                lp->state_dirty = 1;
+            break;
         case LM_PING:
         {
             uint8_t p[12];
@@ -475,6 +479,8 @@ int linkhost_cmd(link_host_t *lh, const char *line, uint8_t flags)
 int linkhost_ping(link_host_t *lh) { return host_send(lh, LM_PING, 0, 0); }
 
 int linkhost_state_req(link_host_t *lh) { return host_send(lh, LM_STATE_REQ, 0, 0); }
+
+int linkhost_op(link_host_t *lh, const uint8_t *op, uint32_t len) { return host_send(lh, LM_OP, op, len); }
 
 int linkhost_upload(link_host_t *lh, const uint8_t *buf, uint32_t len)
 {

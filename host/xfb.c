@@ -31,6 +31,8 @@
 #include "wire.h"
 #include "ptclink.h"
 #include "showdir.h"
+#include "surface.h"
+#include "xtouch.h"
 /* Window scale (H4): --scale N or $PTC_SCALE; by default the largest of 1..2
  * that fits the screen. */
 static int fb_scale = 2;
@@ -42,6 +44,12 @@ static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame)
 static void app_key(XKeyEvent *ev);
 static void app_keycode(int key);
 static int script_step(uint32_t now);
+static void surf_op(void *ctx, const uint8_t *op, uint32_t len);
+static void surf_line(void *ctx, const char *line);
+static void surf_midi(void *ctx, const uint8_t *b, uint32_t n);
+static void surface_update(uint32_t now);
+static surface_t surf;
+static xtouch_t xt = {.fd = -1};
 static const char *key_script; /* --keys */
 static const char *shot_dir = ".";
 
@@ -212,6 +220,7 @@ int main(int argc, char **argv)
     engine_init(&engine);
     cmdline_init(&cmdline);
     gui_init(&gui);
+    surface_init(&surf, (surface_io_t){surf_op, surf_line, surf_midi, 0});
     engine_tick(&engine, host_now_ms());
 
     char exe[900];
@@ -327,6 +336,7 @@ int main(int argc, char **argv)
         if (online() && have_live) /* show the Pi's real output */
             memcpy(engine.dmx + 1, live_dmx, DMX_UNIVERSE);
         cmdline_poll(&cmdline, now);
+        surface_update(now);
         app_render(fb, RAW_FB_W, RAW_FB_H, pitch_px, frame++);
         if (!script_step(now))
             running = 0;
@@ -438,6 +448,53 @@ static void execute(const char *line, uint32_t flags, int immediate)
     else
         cmdline_reply(&cmdline, &engine, r.status, r.msg);
     cmdline_refresh(&cmdline, &engine);
+}
+
+/* ---- the X-Touch (CMD.md section 8) ---- */
+
+/* A live operation: on the Pi when connected (and at once on the mirror, so
+ * the screen and the motors don't wait for the next STATE), else locally. */
+static void surf_op(void *ctx, const uint8_t *op, uint32_t len)
+{
+    (void)ctx;
+    engine.now_ms = host_now_ms();
+    if (online())
+        linkhost_op(&pl.lh, op, len);
+    else if (engine_op(&engine, op, len) == 0)
+        local_dirty = 1;
+    if (online())
+        engine_op(&engine, op, len);
+    cmdline_refresh(&cmdline, &engine);
+}
+
+static void surf_line(void *ctx, const char *line)
+{
+    (void)ctx;
+    if (gui.modal || cmdline.state == CL_WAIT)
+        return;
+    execute(line, 0, 1);
+}
+
+static void surf_midi(void *ctx, const uint8_t *b, uint32_t n)
+{
+    (void)ctx;
+    xtouch_write(&xt, b, n);
+}
+
+static void surface_update(uint32_t now)
+{
+    xtouch_poll(&xt, now);
+    if (xt.connected)
+    {
+        xt.connected = 0;
+        surface_resync(&surf);
+    }
+    uint8_t buf[256];
+    int n;
+    while ((n = xtouch_read(&xt, buf, sizeof(buf))) > 0)
+        surface_midi_in(&surf, &engine, buf, (uint32_t)n);
+    if (xt.fd >= 0)
+        surface_poll(&surf, &engine, now);
 }
 
 /* The reconcile prompt (F20 c) takes Enter and F8; everything else waits. */

@@ -115,6 +115,8 @@ void engine_tick(show_engine_t *e, uint32_t now_ms)
 {
     e->now_ms = now_ms;
     memset(e->dmx, 0, sizeof(e->dmx));
+    if (e->xf_active)
+        engine_xf_anchor(e); /* the crossfade's progress is the fader, not the clock */
 
     /* 1. fades: val[] */
     for (uint32_t c = 1; c <= MAX_CHAN; c++)
@@ -166,7 +168,13 @@ void engine_tick(show_engine_t *e, uint32_t now_ms)
             write_slot(e, d->address + t->defaults[i].offset - 1, t->defaults[i].value);
         for (uint32_t p = 0; p < PROP_COUNT; p++)
             if (t->offset[p])
-                write_slot(e, d->address + t->offset[p] - 1, engine_out(d, (prop_t)p));
+            {
+                uint8_t v = engine_out(d, (prop_t)p);
+                /* blackout: the dimmer, or the color of a fixture without one */
+                if (e->blackout && (p == P_DIM || (!t->offset[P_DIM] && p <= P_WHITE)))
+                    v = 0;
+                write_slot(e, d->address + t->offset[p] - 1, v);
+            }
         int w = engine_wheel_pick(t, d);
         if (w >= 0)
             write_slot(e, d->address + t->wheel_offset - 1, t->wheel[w].dmx);
@@ -360,6 +368,8 @@ int engine_update(show_engine_t *e, uint32_t number)
 
 void engine_goto(show_engine_t *e, cue_t *cue, uint32_t time_ms)
 {
+    if (e->xf_active)
+        engine_xf_freeze(e); /* a Goto takes over from a crossfade, where it is */
     for (uint32_t i = 0; i < cue->n_vals; i++)
     {
         cue_val_t *v = &cue->vals[i];
@@ -505,4 +515,79 @@ void cue_format(uint32_t number, char *out)
         o = put_u(o, z);
     }
     *o = 0;
+}
+
+/* ---- manual crossfade ---- */
+
+static int xf_fade(const fade_t *f, uint32_t start)
+{
+    return f->start_ms == start && f->end_ms == start + XF_SPAN_MS;
+}
+
+void engine_xf_anchor(show_engine_t *e)
+{
+    uint32_t to = e->now_ms - (uint32_t)e->xf_pos * (XF_SPAN_MS / 1000u);
+    uint32_t from = e->xf_start;
+    if (to == from)
+        return;
+    for (uint32_t c = 1; c <= MAX_CHAN; c++)
+    {
+        device_t *d = e->chan[c];
+        for (uint32_t p = 0; d && d->fading && p < PROP_COUNT; p++)
+            if ((d->fading & (1u << p)) && xf_fade(&d->fade[p], from))
+            {
+                d->fade[p].start_ms = to;
+                d->fade[p].end_ms = to + XF_SPAN_MS;
+            }
+    }
+    engine_fx_xf_anchor(e, from, to);
+    e->xf_start = to;
+}
+
+void engine_xf_freeze(show_engine_t *e)
+{
+    if (!e->xf_active)
+        return;
+    engine_xf_anchor(e);
+    for (uint32_t c = 1; c <= MAX_CHAN; c++)
+    {
+        device_t *d = e->chan[c];
+        for (uint32_t p = 0; d && d->fading && p < PROP_COUNT; p++)
+            if ((d->fading & (1u << p)) && xf_fade(&d->fade[p], e->xf_start))
+            {
+                /* where the fader left it */
+                fade_t *f = &d->fade[p];
+                int32_t delta = (int32_t)f->target - (int32_t)f->start;
+                d->val[p] = (uint8_t)((int32_t)f->start + delta * (int32_t)e->xf_pos / 1000);
+                d->fading &= ~(1u << p);
+            }
+    }
+    engine_fx_xf_freeze(e, e->xf_start);
+    e->xf_active = 0;
+}
+
+int engine_xfade(show_engine_t *e, uint32_t dir, uint32_t pos)
+{
+    if (pos > 1000)
+        pos = 1000;
+    if (!e->xf_active)
+    {
+        if (pos == 0)
+            return 0;
+        cue_t *c = dir ? engine_prev_cue(e, e->current_cue) : engine_next_cue(e, e->current_cue);
+        if (!c)
+            return -1;
+        uint32_t from = e->current_cue;
+        engine_goto(e, c, XF_SPAN_MS); /* its fades start now, span XF_SPAN_MS */
+        e->xf_active = 1;
+        e->xf_dir = (uint8_t)(dir ? 1 : 0);
+        e->xf_from_cue = from;
+        e->xf_start = e->now_ms;
+        e->xf_pos = 0;
+    }
+    e->xf_pos = (uint16_t)pos;
+    engine_xf_anchor(e);
+    if (pos == 1000)
+        e->xf_active = 0; /* the fades end at now: the next tick lands them */
+    return 0;
 }

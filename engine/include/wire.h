@@ -24,12 +24,15 @@
  *                   f64 params[8] f64 p_from[8] u32 p_elapsed u32 p_remaining
  *                   u32 start_elapsed u16 lvl_from u16 lvl_to u32 lvl_elapsed u32 lvl_remaining }
  *   u8 msg_len msg[msg_len]   (the last effect error, for the screen)
+ * format 5 (control surfaces):
+ *   u8 blackout  u8 xf_active  u8 xf_dir  u16 xf_pos  u32 xf_elapsed  u32 xf_from_cue
+ *   (the crossfade's fades are ordinary fades of XF_SPAN_MS that start xf_elapsed ago)
  *   f64 = the IEEE-754 bits as two u32, low word first. Times are relative to
  *   the sender's clock, like fades. Scripts are compiled again on receive.
  */
 #include "engine.h"
 
-#define WIRE_FORMAT 4 /* 2 (no wheel table) and 3 (no effects) are still read */
+#define WIRE_FORMAT 5 /* 2 (no wheel table), 3 (no effects) and 4 (no blackout) are still read */
 
 typedef struct
 {

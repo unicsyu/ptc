@@ -276,6 +276,7 @@ Frame: `'P' 'T' | u8 type | u8 seq | u16 len | payload | u32 crc32` (little-endi
 | LIVE | Pi → host | u32 version, u32 current cue, u16 n, DMX[n] | ~10 Hz; the DMX tab shows these values when connected |
 | LOG | Pi → host | text | all `printk` output (C3) |
 | PONG | Pi → host | u32 uptime ms, u32 DMX Hz, u32 version | status bar |
+| OP | host → Pi | a live operation (`engine.h` `LO_*`) | from a control surface (§8); no RESULT, the next STATE shows it |
 
 Running fades travel inside STATE as elapsed/remaining times, so the host's mirror animates them on its own clock.
 
@@ -285,4 +286,28 @@ Host behavior:
 - **Offline:** lines run on the local engine. When the Pi then connects and there were offline changes, a prompt asks: **Enter** uses the Pi's show, **F8** uploads this computer's show.
 - **`host.elf --keys SCRIPT [--shots DIR]`** plays keys after start (`{Enter}`, `{F2}`, `{wait 500}`, `{shot name}`, `{quit}`, ...), for demos and tests without a keyboard.
 - **`host/ptcctl.host.elf [--boot] [--yes] ARGS...`** runs command lines against the Pi from the shell and prints results (`?dmx 1 16`, `?show`, `~1000` to wait).
+
+## 8. Control surface (Behringer X-Touch)
+
+Any Mackie Control unit works; the X-Touch must be in **MC** mode with the USB interface. The host finds it in `/proc/asound/cards` ("X-Touch") and opens `/dev/snd/midiC<card>D0` (`$PTC_MIDI` names another device), and reopens it every 2 s if unplugged. The mapping is `engine/src/surface.c`, platform independent (for the Pi later, over USB-MIDI); `tests/surftest.c` covers it.
+
+| X-Touch | Console |
+|---|---|
+| Faders 1–8 | intensity of the channel on that strip, by hand (manual, like `c n a v`): only while touched |
+| Global View | the faders show channel banks (off) or the selection, in selection order (lit) |
+| Bank ◀ ▶ / Channel ◀ ▶ | page the faders by 8 / by 1 |
+| Select | select that channel; **Shift**+Select adds or removes it (bank mode) |
+| Mute | channel to 0; again: back to the level before |
+| Master fader | **manual crossfade** to the next cue (Flip off) or the previous one (Flip lit) |
+| ▶▶ Fast forward / ◀◀ Rewind | Next / Prev |
+| ▶ Play | Bump (like Pause) |
+| ■ Stop | Blackout on/off (blinks while on) |
+| ● Record | Update the current cue (lit while modified) |
+| Jog wheel | pan of the selected channels; tilt while **Scrub** is lit |
+
+- **Motors** follow the live levels (cues, fades, typed commands, other faders), except under a hand: a held fader is never moved, and the surface ignores fader messages from a fader nobody touches.
+- **Scribble strips:** channel number on top, level in % below (`MUTE`, `no dim`, or `-` when not patched). The backlight is the fixture's live color (white without color; off when no channel is patched there). The 10-digit display shows the current cue, the 2-digit one the bank number (`SE` for selection mode).
+- **Manual crossfade:** moving the master from the bottom starts a Goto to the next cue whose fades follow the fader instead of the clock (values, effect parameters, effects fading in and out). At the top the cue is complete; the master then ignores itself until released, and the motor brings it back to 0. Let go half way and it stays there, held. A Goto (typed, Next, Prev) takes over from wherever it is. On screen: `Master n%` in the status bar and `current, master n%` in the Cue List.
+- **Blackout** only changes the output: intensity 0 (the dimmer, or R/G/B/W on a fixture without one). Values, cues and the screen's levels are untouched; the status bar shows **BLACKOUT**.
+- **Connected,** each action goes to the Pi as an OP frame and is applied to the mirror at once; Next/Prev/Bump/Update go as immediate lines. Blackout and the crossfade are saved and synced (wire format 5).
 

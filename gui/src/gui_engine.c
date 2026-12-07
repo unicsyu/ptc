@@ -252,6 +252,8 @@ static void render_tabs(gui_t *g)
 /* Overall progress of the running fades, 0..100, or -1 if none. */
 static int fade_progress(show_engine_t *e)
 {
+    if (e->xf_active)
+        return e->xf_pos / 10; /* the master fader's position */
     uint32_t start = 0, end = 0;
     int any = 0;
     for (uint32_t c = 1; c <= MAX_CHAN; c++)
@@ -352,7 +354,8 @@ static void render_status(gui_t *g, show_engine_t *e)
         sb_cue(&sb, next->number);
     else
         sb_puts(&sb, "-");
-    sb_puts(&sb, GUI_SGR("0") "   Fade ");
+    sb_puts(&sb, GUI_SGR("0"));
+    sb_puts(&sb, e->xf_active ? "   Master " : "   Fade ");
     gui_draw_string(buf, x, y, C_TEXT);
     x += gui_text_width(buf);
 
@@ -398,6 +401,15 @@ static void render_status(gui_t *g, show_engine_t *e)
     else
         sb_puts(&sb, "--");
     gui_draw_string_align_right(buf, RAW_FB_W - MARGIN, y, C_DIM);
+
+    /* blackout: as loud as the offline pill, left of the uptime */
+    if (e->blackout)
+    {
+        static const char bo[] = " BLACKOUT ";
+        int bw = gui_text_width(bo), bx = RAW_FB_W - MARGIN - gui_text_width(buf) - 2 * FW - bw;
+        gui_draw_rect(bx, STATUS_Y + 1, bw, 22, C_OFFLINE_BG);
+        gui_draw_string(bo, bx, y, 0xFFFFFF);
+    }
 
     gui_draw_rect(0, STATUS_Y + 24, RAW_FB_W, 1, g->link.state == LINK_OFFLINE ? C_OFFLINE_BG : C_LINE);
 }
@@ -700,7 +712,13 @@ static void render_cues(gui_t *g, show_engine_t *e)
         {
             sb_init(&sb, buf, sizeof(buf));
             sb_puts(&sb, "current");
-            if (prog >= 0)
+            if (e->xf_active)
+            {
+                sb_puts(&sb, ", master ");
+                sb_putu(&sb, (uint32_t)prog);
+                sb_putc(&sb, '%');
+            }
+            else if (prog >= 0)
             {
                 sb_puts(&sb, ", fading ");
                 sb_putu(&sb, (uint32_t)prog);

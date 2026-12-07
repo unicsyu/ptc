@@ -29,6 +29,7 @@ typedef enum
     LM_UPLOAD = 0x04,    /* u32 total, u32 offset, bytes: replaces the Pi's show (F20) */
     LM_FXDEF = 0x05,     /* u32 total, u32 offset, bytes of { u8 slot u8 file_len file script }:
                             Load Effect (the host reads fx/, the Pi compiles); one RESULT */
+    LM_OP = 0x06,        /* a live operation (engine.h LO_*), from a control surface; no RESULT */
     /* Pi -> host */
     LM_RESULT = 0x81, /* u8 status, u32 version, msg */
     LM_STATE = 0x82,  /* u32 version, u32 total, u32 offset, bytes (wire.h format) */
@@ -138,6 +139,7 @@ void linkhost_rx(link_host_t *lh, const uint8_t *bytes, uint32_t n, uint32_t now
 int linkhost_cmd(link_host_t *lh, const char *line, uint8_t flags);
 int linkhost_ping(link_host_t *lh);
 int linkhost_state_req(link_host_t *lh);
+int linkhost_op(link_host_t *lh, const uint8_t *op, uint32_t len); /* engine_op() on the Pi */
 /* Sends the whole show in chunks; the Pi answers with one RESULT for the last
  * chunk's seq (returned). */
 int linkhost_upload(link_host_t *lh, const uint8_t *buf, uint32_t len);

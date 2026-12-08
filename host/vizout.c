@@ -13,54 +13,68 @@
 #include "vizout.h"
 #include "../viz/vizproto.h"
 
+#define MAX_DST 4
 static int sock = -2; /* -2 = not set up yet, -1 = off */
-static struct sockaddr_in dst;
+static struct sockaddr_in dst[MAX_DST];
+static int n_dst;
 static uint8_t last_dmx[DMX_UNIVERSE];
 static uint32_t dmx_ms, patch_ms, gen, last_hash;
 static uint8_t seq;
 
+static void add_dst(char *spec)
+{
+    char *colon = strchr(spec, ':');
+    int port = VIZ_PORT;
+    if (colon)
+    {
+        *colon = 0;
+        port = atoi(colon + 1);
+    }
+    if (n_dst == MAX_DST)
+        return;
+    struct sockaddr_in *d = &dst[n_dst];
+    memset(d, 0, sizeof(*d));
+    d->sin_family = AF_INET;
+    d->sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, spec, &d->sin_addr) != 1)
+    {
+        struct hostent *h = gethostbyname(spec);
+        if (!h)
+        {
+            printf("[host] art-net: unknown host %s\n", spec);
+            return;
+        }
+        memcpy(&d->sin_addr, h->h_addr_list[0], 4);
+    }
+    printf("[host] art-net output to %s:%d\n", spec, port);
+    n_dst++;
+}
+
+/* $PTC_ARTNET: "off", or targets separated by commas. The default feeds both
+ * previews: viz/ptcviz (6454) and the Blender one (6455). */
 static void setup(void)
 {
     sock = -1;
     const char *env = getenv("PTC_ARTNET");
-    char host[128] = "127.0.0.1";
-    int port = VIZ_PORT;
-    if (env && *env)
-    {
-        if (!strcmp(env, "off"))
-            return;
-        snprintf(host, sizeof(host), "%s", env);
-        char *colon = strchr(host, ':');
-        if (colon)
-        {
-            *colon = 0;
-            port = atoi(colon + 1);
-        }
-    }
-    memset(&dst, 0, sizeof(dst));
-    dst.sin_family = AF_INET;
-    dst.sin_port = htons((uint16_t)port);
-    if (inet_pton(AF_INET, host, &dst.sin_addr) != 1)
-    {
-        struct hostent *h = gethostbyname(host);
-        if (!h)
-        {
-            printf("[host] art-net: unknown host %s\n", host);
-            return;
-        }
-        memcpy(&dst.sin_addr, h->h_addr_list[0], 4);
-    }
+    char list[256];
+    snprintf(list, sizeof(list), "%s", env && *env ? env : "127.0.0.1:6454,127.0.0.1:6455");
+    if (!strcmp(list, "off"))
+        return;
+    for (char *t = strtok(list, ", "); t; t = strtok(0, ", "))
+        add_dst(t);
+    if (!n_dst)
+        return;
     sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (sock < 0)
         return;
     int one = 1;
     setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one)); /* x.x.x.255 targets */
-    printf("[host] art-net output to %s:%d\n", host, port);
 }
 
 static void send_buf(const uint8_t *b, uint32_t n)
 {
-    sendto(sock, b, n, 0, (struct sockaddr *)&dst, sizeof(dst)); /* nobody listening is fine */
+    for (int i = 0; i < n_dst; i++) /* nobody listening is fine */
+        sendto(sock, b, n, 0, (struct sockaddr *)&dst[i], sizeof(dst[i]));
 }
 
 static void send_dmx(const show_engine_t *e)

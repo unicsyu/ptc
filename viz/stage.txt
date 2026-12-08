@@ -3,6 +3,12 @@
 # Meters. x: stage left (-) to right (+) as seen from the house; y: up;
 # z: upstage (-) to downstage (+). The stage floor is centered on 0,0.
 #
+#   venue NAME                         the room around it in the Blender preview:
+#                                      stage (default) or classroom (the tiered
+#                                      Y2E2 room: 12 x 11 m, 3.8 m ceiling, front
+#                                      wall at z = -5.5, rows rising toward +z;
+#                                      front desk row top at y = 0.76 around
+#                                      z = -1.5). ptcviz draws only the floor.
 #   stage WIDTH DEPTH TRUSS_HEIGHT     (default 12 8 6)
 #   CHAN X Y Z [hang|floor] [rot DEG] [aim X Y Z] [beam DEG | beam MIN MAX]
 #
@@ -17,9 +23,12 @@
 # Patched channels not listed here hang on a truss at TRUSS_HEIGHT, 2 m
 # downstage of center, in channel order.
 
-stage 12 8 6
+venue classroom
+stage 12 11 3.8
 
-# The bench movers (setups/movers.cmd): two small ones and the big one.
-101 -3 6 2
-102  3 6 2
-103  0 6 2 beam 4 45
+# The bench movers (setups/movers.cmd): the two small ones standing on the
+# front desk row, facing the whiteboards (rot 180), the big one on the floor
+# in front of the first row, facing the seats.
+101 -2.5 0.76 -1.55 floor rot 180
+102  2.5 0.76 -1.55 floor rot 180
+103  0   0    -1.2  floor beam 4 45

@@ -26,6 +26,9 @@ import time
 import bpy
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import classroom  # noqa: E402
+
 PORT = int(os.environ.get("PTC_BLENDER_PORT", "6455"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.join(HERE, "..", "stage.txt")
@@ -111,6 +114,7 @@ class Stage:
         self.path = path
         self.mtime = None
         self.w, self.d, self.h = 12.0, 8.0, 6.0
+        self.venue = "stage"
         self.places = {}
 
     def changed(self):
@@ -122,6 +126,7 @@ class Stage:
 
     def load(self):
         self.places = {}
+        self.venue = "stage"
         try:
             self.mtime = os.stat(self.path).st_mtime
             lines = open(self.path).read().splitlines()
@@ -133,6 +138,9 @@ class Stage:
             if not t:
                 continue
             try:
+                if t[0] == "venue":
+                    self.venue = t[1]
+                    continue
                 if t[0] == "stage":
                     self.w, self.d, self.h = map(float, t[1:4])
                     continue
@@ -292,9 +300,26 @@ def plane(name, col, corners, mat):
     return o
 
 
+VENUES = {"classroom": classroom}
+view = None  # camera eye, target, lens (Blender coordinates)
+
+
 def build_stage(st):
+    global view
     col = collection("PTC Stage")
     clear(col)
+    venue = VENUES.get(st.venue)
+    if venue:
+        eye, at, lens, hc, hs = venue.build(col, material)
+        haze = box("haze", col, hs, material("ptc haze", volume=True))
+        haze.location = hc
+        view = (eye, at, lens)
+        set_haze(bpy.context.scene.ptc_haze)
+        venue.set_house(bpy.context.scene.ptc_house)
+        return
+    if st.venue != "stage":
+        print("[ptc] unknown venue %s: the plain stage" % st.venue)
+    view = None
     hw, hd = st.w / 2, st.d / 2
     floor = material("ptc floor", (0.09, 0.09, 0.1), rough=0.35)
     house = material("ptc house", (0.04, 0.04, 0.045), rough=0.9)
@@ -319,6 +344,11 @@ def set_haze(v):
     ob = bpy.data.objects.get("haze")
     if ob:
         ob.hide_render = ob.hide_viewport = v <= 0
+
+
+def set_house(v):
+    for venue in VENUES.values():
+        venue.set_house(v)
 
 
 class Rig:
@@ -441,6 +471,8 @@ def setup_camera(scene, st):
         scene.collection.objects.link(cam)
     cam.data.lens = 28
     eye, at = B(0, 4.5, st.d / 2 + 13), B(0, 2.2, 0)
+    if view:
+        eye, at, cam.data.lens = view
     cam.matrix_world = Matrix.Translation(eye) @ (at - eye).to_track_quat("-Z", "Y").to_matrix().to_4x4()
     scene.camera = cam
 
@@ -507,6 +539,7 @@ class PTC_PT_panel(bpy.types.Panel):
         self.layout.label(text=s.ptc_status)
         self.layout.prop(s, "ptc_haze")
         self.layout.prop(s, "ptc_power")
+        self.layout.prop(s, "ptc_house")
 
 
 def register_props():
@@ -515,6 +548,9 @@ def register_props():
         update=lambda self, ctx: set_haze(self.ptc_haze))
     bpy.types.Scene.ptc_power = bpy.props.FloatProperty(
         name="Power (W)", default=5000, min=0, max=100000)
+    bpy.types.Scene.ptc_house = bpy.props.FloatProperty(
+        name="House lights", default=0.1, min=0, max=1,
+        update=lambda self, ctx: set_house(self.ptc_house))
     bpy.types.Scene.ptc_status = bpy.props.StringProperty(default="")
     bpy.utils.register_class(PTC_PT_panel)
 

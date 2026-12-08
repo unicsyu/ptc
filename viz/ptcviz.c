@@ -244,6 +244,8 @@ static void stage_load(void)
         char *tok = strtok(line, " \t\r\n");
         if (!tok)
             continue;
+        if (!strcmp(tok, "venue")) /* the Blender preview's room; here only the floor */
+            continue;
         if (!strcmp(tok, "stage"))
         {
             char *a = strtok(0, " \t\r\n"), *b = strtok(0, " \t\r\n"), *c = strtok(0, " \t\r\n");

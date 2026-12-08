@@ -33,6 +33,7 @@
 #include "showdir.h"
 #include "surface.h"
 #include "xtouch.h"
+#include "vizout.h"
 /* Window scale (H4): --scale N or $PTC_SCALE; by default the largest of 1..2
  * that fits the screen. */
 static int fb_scale = 2;
@@ -337,6 +338,7 @@ int main(int argc, char **argv)
             memcpy(engine.dmx + 1, live_dmx, DMX_UNIVERSE);
         cmdline_poll(&cmdline, now);
         surface_update(now);
+        vizout_poll(&engine, now);
         app_render(fb, RAW_FB_W, RAW_FB_H, pitch_px, frame++);
         if (!script_step(now))
             running = 0;

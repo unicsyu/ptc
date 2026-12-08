@@ -1,0 +1,25 @@
+# Stage layout for the preview (viz/ptcviz). Reloaded on save.
+#
+# Meters. x: stage left (-) to right (+) as seen from the house; y: up;
+# z: upstage (-) to downstage (+). The stage floor is centered on 0,0.
+#
+#   stage WIDTH DEPTH TRUSS_HEIGHT     (default 12 8 6)
+#   CHAN X Y Z [hang|floor] [rot DEG] [aim X Y Z] [beam DEG | beam MIN MAX]
+#
+#   hang   (default) base up, hanging from a pipe; a truss bar is drawn
+#   floor  standing on its base
+#   rot    turns the fixture about the vertical (where pan 0 points)
+#   aim    where a fixture without pan/tilt points (default: 3 m upstage of
+#          the spot below it)
+#   beam   beam angle; with MIN MAX, Focus (zoom) moves between them
+#          (default 6 40)
+#
+# Patched channels not listed here hang on a truss at TRUSS_HEIGHT, 2 m
+# downstage of center, in channel order.
+
+stage 12 8 6
+
+# The bench movers (setups/movers.cmd): two small ones and the big one.
+101 -3 6 2
+102  3 6 2
+103  0 6 2 beam 4 45

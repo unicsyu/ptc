@@ -6,3 +6,4 @@ tests/shots/
 pi.log
 shows/
 *.d
+viz/ptcviz

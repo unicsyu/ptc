@@ -8,7 +8,7 @@
 #                                      Y2E2 room: 12 x 11 m, 3.8 m ceiling, front
 #                                      wall at z = -5.5, rows rising toward +z;
 #                                      front desk row top at y = 0.76 around
-#                                      z = -1.5). ptcviz draws only the floor.
+#                                      z = -1.5). Both previews draw it.
 #   stage WIDTH DEPTH TRUSS_HEIGHT     (default 12 8 6)
 #   CHAN X Y Z [hang|floor] [rot DEG] [aim X Y Z] [beam DEG | beam MIN MAX]
 #

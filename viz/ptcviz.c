@@ -217,6 +217,7 @@ typedef struct
 static place_t places[MAX_FIX];
 static int n_places;
 static float stage_w = 12, stage_d = 8, truss_h = 6;
+static int venue_classroom; /* `venue classroom`: the lecture room instead of the plain stage */
 static char stage_path[512];
 static time_t stage_mtime;
 
@@ -233,6 +234,7 @@ static void stage_load(void)
     if (!f)
         return;
     n_places = 0;
+    venue_classroom = 0;
     char line[256];
     int ln = 0;
     while (fgets(line, sizeof(line), f))
@@ -244,8 +246,12 @@ static void stage_load(void)
         char *tok = strtok(line, " \t\r\n");
         if (!tok)
             continue;
-        if (!strcmp(tok, "venue")) /* the Blender preview's room; here only the floor */
+        if (!strcmp(tok, "venue"))
+        {
+            char *v = strtok(0, " \t\r\n");
+            venue_classroom = v && !strcmp(v, "classroom");
             continue;
+        }
         if (!strcmp(tok, "stage"))
         {
             char *a = strtok(0, " \t\r\n"), *b = strtok(0, " \t\r\n"), *c = strtok(0, " \t\r\n");
@@ -463,11 +469,177 @@ static void box(v3 c, v3 u, v3 v, v3 w, float hu, float hv, float hw, v3 col, v3
     }
 }
 
+/* ------------------------------------------------------- classroom venue */
+
+/* The tiered Y2E2 lecture room: the same model as viz/blender/classroom.py
+ * (keep the two in step). Symmetric about x = 0; sizes estimated from photos.
+ * Walls between the camera and the room are left out, so it can be seen from
+ * outside. */
+#define CR_W 12.0f
+#define CR_D 11.0f
+#define CR_H 3.8f
+#define CR_ZC -4.5f /* center of the row arcs */
+#define CR_RISE 0.2f
+static const float cr_rows[] = {3.6f, 4.8f, 6.0f, 7.2f, 8.4f}; /* radius where each row's tier starts */
+#define CR_NROWS 5
+
+static v3 cam_eye;
+static float house = 0.25f; /* ambient light; the ceiling panels glow with it */
+
+static v3 C(float r, float g, float b) { return V(r / 255, g / 255, b / 255); }
+static v3 polar(float r, float a, float y) { return V(r * sinf(a), y, CR_ZC + r * cosf(a)); }
+
+/* distance from the arc center to the walls at angle a (0 = toward the back) */
+static float cr_rmax(float a)
+{
+    float s = sinf(a), c = cosf(a), r = 1e9f;
+    if (fabsf(s) > 1e-6f)
+        r = fminf(r, (CR_W / 2) / fabsf(s));
+    if (c > 1e-6f)
+        r = fminf(r, (CR_D / 2 - CR_ZC) / c);
+    return r;
+}
+
+/* an axis-aligned box between two corners; em lights its +z face */
+static void abox(float x0, float y0, float z0, float x1, float y1, float z1, v3 col, v3 em)
+{
+    box(V((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1),
+        fabsf(x1 - x0) / 2, fabsf(y1 - y0) / 2, fabsf(z1 - z0) / 2, col, em, 0);
+}
+static void xbox(float x0, float y0, float z0, float x1, float y1, float z1, v3 col) /* corners in any order */
+{
+    abox(fminf(x0, x1), y0, z0, fmaxf(x0, x1), y1, z1, col, V(0, 0, 0));
+}
+
+static void classroom(void)
+{
+    const float hw = CR_W / 2, hd = CR_D / 2, H = CR_H, step = PI_F / 180;
+    v3 none = V(0, 0, 0), up = V(0, 1, 0);
+    v3 concrete = C(110, 108, 104), carpet = C(70, 70, 72), riser = C(50, 50, 52), tan = C(214, 178, 132),
+       white = C(225, 224, 218), board = C(240, 240, 238), dark = C(48, 38, 32), glass = C(30, 36, 44),
+       orange = C(170, 80, 45), red = C(150, 45, 35), wood = C(222, 196, 150), seat = C(160, 82, 45),
+       metal = C(150, 150, 155);
+    int front = cam_eye.z > -hd, back = cam_eye.z < hd, ceiling = cam_eye.y < H;
+
+    quad(V(-hw, 0, -hd), V(-hw, 0, hd), V(hw, 0, hd), V(hw, 0, -hd), up, concrete, none, 0);
+    if (ceiling)
+    {
+        quad(V(-hw, H, -hd), V(hw, H, -hd), V(hw, H, hd), V(-hw, H, hd), V(0, -1, 0), white, none, 0);
+        v3 glow = mul(V(1, .98f, .94f), 0.3f + 2.5f * house);
+        for (float x = -3.6f; x < 4; x += 2.4f)
+            for (float z = -4.0f; z < 4; z += 2.5f)
+                quad(V(x - .3f, H - .01f, z - .6f), V(x + .3f, H - .01f, z - .6f), V(x + .3f, H - .01f, z + .6f),
+                     V(x - .3f, H - .01f, z + .6f), V(0, -1, 0), none, glow, 1);
+        box(V(0, 3.62f, 0.5f), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1), 0.03f, 0.18f, 0.03f, metal, none, 0);
+        box(V(0, 3.36f, 0.5f), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1), 0.25f, 0.085f, 0.2f, white, none, 0);
+    }
+
+    /* front wall: tan, whiteboards and tray, the screen, speakers, a glass door and exit sign in each corner */
+    if (front)
+    {
+        float fz = -hd + 0.02f;
+        quad(V(-hw, 0, -hd), V(-hw, H, -hd), V(hw, H, -hd), V(hw, 0, -hd), V(0, 0, 1), tan, none, 0);
+        abox(-4.2f, 0.85f, fz, 4.2f, 2.15f, fz + 0.03f, board, none);
+        abox(-4.2f, 0.82f, fz, 4.2f, 0.86f, fz + 0.09f, metal, none);
+        abox(-1.9f, 1.75f, -hd + 0.25f, 1.9f, 3.65f, -hd + 0.26f, C(235, 235, 235), none);
+        abox(-2.0f, 3.65f, -hd + 0.15f, 2.0f, 3.8f, -hd + 0.35f, dark, none);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float f = (float)s;
+            xbox(f * 2.45f, 2.7f, fz, f * 2.75f, 3.1f, fz + 0.25f, white);
+            xbox(f * 4.45f, 0, fz, f * 5.95f, 3.0f, fz + 0.06f, dark);
+            xbox(f * 4.6f, 0.05f, fz + 0.06f, f * 5.5f, 2.3f, fz + 0.08f, glass);
+            xbox(f * 5.6f, 0.05f, fz + 0.06f, f * 5.85f, 2.85f, fz + 0.08f, glass);
+            xbox(f * 4.6f, 2.4f, fz + 0.06f, f * 5.5f, 2.85f, fz + 0.08f, glass);
+            abox(fminf(f * 4.85f, f * 5.25f), 3.1f, fz, fmaxf(f * 4.85f, f * 5.25f), 3.3f, fz + 0.08f, C(120, 10, 5), V(1, .12f, .08f));
+        }
+    }
+    /* side walls: white, an orange panel near the front, two windows toward the back */
+    for (int s = -1; s <= 1; s += 2)
+    {
+        float f = (float)s, wx = f * hw;
+        if (s < 0 ? cam_eye.x < -hw : cam_eye.x > hw)
+            continue;
+        quad(V(wx, 0, -hd), V(wx, H, -hd), V(wx, H, hd), V(wx, 0, hd), V(-f, 0, 0), white, none, 0);
+        float x0 = wx - f * 0.05f, x1 = wx - f * 0.02f;
+        xbox(x0, 1.0f, -4.6f, x1, 2.7f, -2.4f, orange);
+        const float win[2][2] = {{0.6f, 2.4f}, {3.2f, 5.0f}};
+        for (int k = 0; k < 2; k++)
+        {
+            float z0 = win[k][0], z1 = win[k][1], g0 = wx - f * 0.07f;
+            xbox(x0, 1.25f, z0 - 0.08f, x1, 3.45f, z1 + 0.08f, dark);
+            xbox(g0, 1.33f, z0, x0, 3.37f, z1, glass);
+            xbox(g0 - f * 0.01f, 2.6f, z0, x0, 2.66f, z1, dark);
+            xbox(g0 - f * 0.01f, 1.33f, (z0 + z1) / 2 - 0.03f, x0, 3.37f, (z0 + z1) / 2 + 0.03f, dark);
+        }
+    }
+    /* back wall: white, the red panel above the top row */
+    float top = (CR_NROWS - 1) * CR_RISE;
+    if (back)
+    {
+        quad(V(-hw, 0, hd), V(hw, 0, hd), V(hw, H, hd), V(-hw, H, hd), V(0, 0, -1), white, none, 0);
+        abox(-4.0f, top + 0.5f, hd - 0.05f, 4.0f, top + 2.1f, hd - 0.02f, red, none);
+    }
+
+    /* tiers: carpeted rings rising toward the back, clipped by the walls */
+    for (int i = 0; i < CR_NROWS; i++)
+    {
+        float r0 = cr_rows[i], r1 = i + 1 < CR_NROWS ? cr_rows[i + 1] : 1e9f, h = (float)i * CR_RISE + 0.002f;
+        for (int k = 0; k < 180; k++)
+        {
+            float a0 = -PI_F / 2 + (float)k * step, a1 = a0 + step, m0 = cr_rmax(a0), m1 = cr_rmax(a1);
+            if (r0 >= m0 && r0 >= m1)
+                continue;
+            float ri0 = fminf(r0, m0), ri1 = fminf(r0, m1), ro0 = fminf(r1, m0), ro1 = fminf(r1, m1);
+            quad(polar(ri0, a0, h), polar(ri1, a1, h), polar(ro1, a1, h), polar(ro0, a0, h), up, carpet, none, 0);
+            if (i)
+            {
+                float am = (a0 + a1) / 2;
+                quad(polar(ri0, a0, h - CR_RISE), polar(ri1, a1, h - CR_RISE), polar(ri1, a1, h), polar(ri0, a0, h),
+                     V(-sinf(am), 0, -cosf(am)), riser, none, 0);
+            }
+        }
+    }
+    /* each row: a curved desk with a modesty panel, chairs behind it facing the front */
+    for (int i = 0; i < CR_NROWS; i++)
+    {
+        float r = cr_rows[i], h = (float)i * CR_RISE, ri = r + 0.05f, ro = r + 0.52f;
+        float top_y = h + 0.76f, bot = h + 0.72f;
+        float amax = asinf(fminf(1, (hw - 1.1f) / ro));
+        int n = (int)(2 * amax / step);
+        for (int k = 0; k < n; k++)
+        {
+            float a0 = -amax + 2 * amax * (float)k / (float)n, a1 = -amax + 2 * amax * (float)(k + 1) / (float)n;
+            float am = (a0 + a1) / 2;
+            v3 out = V(sinf(am), 0, cosf(am));
+            quad(polar(ri, a0, top_y), polar(ri, a1, top_y), polar(ro, a1, top_y), polar(ro, a0, top_y), up, wood, none, 0);
+            quad(polar(ri, a0, h), polar(ri, a1, h), polar(ri, a1, top_y), polar(ri, a0, top_y), mul(out, -1), wood, none, 0);
+            quad(polar(ro, a0, bot), polar(ro, a1, bot), polar(ro, a1, top_y), polar(ro, a0, top_y), out, wood, none, 0);
+        }
+        float rc = r + 0.95f;
+        amax = asinf(fminf(1, (hw - 1.2f) / rc));
+        int count = (int)(2 * amax * rc / 0.68f);
+        for (int k = 0; k <= count; k++)
+        {
+            float a = count ? -amax + 2 * amax * (float)k / (float)count : 0;
+            v3 out = V(sinf(a), 0, cosf(a)), side = V(cosf(a), 0, -sinf(a)), base = polar(rc, a, h);
+            box(add(base, V(0, 0.46f, 0)), side, up, out, 0.23f, 0.035f, 0.22f, seat, none, 0);
+            box(add(add(base, V(0, 0.76f, 0)), mul(out, 0.22f)), side, up, out, 0.22f, 0.22f, 0.025f, seat, none, 0);
+            box(add(base, V(0, 0.22f, 0)), side, up, out, 0.025f, 0.22f, 0.025f, metal, none, 0);
+        }
+    }
+    abox(0.5f, 0, -3.95f, 2.0f, 0.95f, -3.35f, white, none); /* lectern */
+}
+
 static void build_scene(void)
 {
     surf_buf.n = 0;
     v3 up = V(0, 1, 0), dark = V(0.30f, 0.30f, 0.32f), none = V(0, 0, 0);
     float hw = stage_w / 2, hd = stage_d / 2;
+    if (venue_classroom)
+        classroom();
+    else
+    {
     /* stage floor (gridded), house floor, back wall, side walls */
     quad(V(-hw, 0, -hd), V(-hw, 0, hd), V(hw, 0, hd), V(hw, 0, -hd), up, dark, none, 2);
     quad(V(-hw - 8, -1, hd), V(-hw - 8, -1, hd + 12), V(hw + 8, -1, hd + 12), V(hw + 8, -1, hd), up, V(.12f, .12f, .13f), none, 0);
@@ -475,6 +647,7 @@ static void build_scene(void)
     quad(V(-hw - 8, 0, -hd), V(hw + 8, 0, -hd), V(hw + 8, 10, -hd), V(-hw - 8, 10, -hd), V(0, 0, 1), V(.42f, .42f, .44f), none, 0);
     quad(V(-hw - 8, 0, -hd), V(-hw - 8, 10, -hd), V(-hw - 8, 10, hd), V(-hw - 8, 0, hd), V(1, 0, 0), V(.2f, .2f, .21f), none, 0);
     quad(V(hw + 8, 0, -hd), V(hw + 8, 0, hd), V(hw + 8, 10, hd), V(hw + 8, 10, -hd), V(-1, 0, 0), V(.2f, .2f, .21f), none, 0);
+    }
 
     /* truss bars over hung fixtures: one per row (same height and depth) */
     int done[MAX_FIX] = {0};
@@ -528,6 +701,18 @@ static void build_scene(void)
 static float beam_length(v3 o, v3 d)
 {
     float t = 40;
+    if (venue_classroom) /* the room's box; the rows clip the beam by depth */
+    {
+        if (d.y < -1e-4f)
+            t = fminf(t, -o.y / d.y);
+        if (d.y > 1e-4f)
+            t = fminf(t, (CR_H - o.y) / d.y);
+        if (fabsf(d.x) > 1e-4f)
+            t = fminf(t, ((d.x > 0 ? CR_W : -CR_W) / 2 - o.x) / d.x);
+        if (fabsf(d.z) > 1e-4f)
+            t = fminf(t, ((d.z > 0 ? CR_D : -CR_D) / 2 - o.z) / d.z);
+        return fmaxf(t, 0.1f);
+    }
     float hw = stage_w / 2 + 8, hd = stage_d / 2;
     if (d.y < -1e-4f)
         t = fminf(t, (o.z + d.z * (0 - o.y) / d.y) > hd ? (-1 - o.y) / d.y : (0 - o.y) / d.y);
@@ -715,7 +900,13 @@ static void text(float x, float y, float s, v3 c, int bg, const char *str)
 
 static float yaw, pitch, dist;
 static v3 target;
-static void view_reset(void) { yaw = 0, pitch = 0.32f, dist = 17, target = V(0, 2, 0); }
+static void view_reset(void)
+{
+    if (venue_classroom) /* standing behind the top row */
+        yaw = 0, pitch = 0.1f, dist = 7.2f, target = V(0, 1.6f, -2.2f);
+    else
+        yaw = 0, pitch = 0.32f, dist = 17, target = V(0, 2, 0);
+}
 
 int main(int argc, char **argv)
 {
@@ -789,7 +980,7 @@ int main(int argc, char **argv)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
     view_reset();
-    float haze = 0.6f, expo = 1.0f, amb = 0.25f;
+    float haze = 0.6f, expo = 1.0f;
     int labels = 1, beams = 1, running = 1;
     uint32_t stage_check = 0;
 
@@ -825,12 +1016,17 @@ int main(int argc, char **argv)
                 case SDLK_RIGHTBRACKET: haze = fminf(3, haze + 0.1f); break;
                 case SDLK_MINUS: expo = fmaxf(0.1f, expo / 1.25f); break;
                 case SDLK_EQUALS: expo = fminf(10, expo * 1.25f); break;
-                case SDLK_COMMA: amb = fmaxf(0, amb - 0.05f); break;
-                case SDLK_PERIOD: amb = fminf(1, amb + 0.05f); break;
+                case SDLK_COMMA: house = fmaxf(0, house - 0.05f); break;
+                case SDLK_PERIOD: house = fminf(1, house + 0.05f); break;
                 case SDLK_l: labels = !labels; break;
                 case SDLK_b: beams = !beams; break;
                 case SDLK_HOME: view_reset(); break;
-                case SDLK_f: yaw = 0, pitch = 0.05f, dist = 15, target = V(0, 2.5f, 0); break;
+                case SDLK_f:
+                    if (venue_classroom)
+                        view_reset();
+                    else
+                        yaw = 0, pitch = 0.05f, dist = 15, target = V(0, 2.5f, 0);
+                    break;
                 case SDLK_t: yaw = 0, pitch = 1.5f, dist = 16, target = V(0, 0, 0); break;
                 }
         }
@@ -845,6 +1041,7 @@ int main(int argc, char **argv)
                 stage_load();
         }
 
+        cam_eye = add(target, V(dist * cosf(pitch) * sinf(yaw), dist * sinf(pitch), dist * cosf(pitch) * cosf(yaw)));
         build_lights();
         build_scene();
         build_beams();
@@ -890,7 +1087,7 @@ int main(int argc, char **argv)
         glUniform3fv(glGetUniformLocation(sp, "ldir"), nl, ldir);
         glUniform3fv(glGetUniformLocation(sp, "lcol"), nl, lcol);
         glUniform2fv(glGetUniformLocation(sp, "lcos"), nl, lcos);
-        glUniform1f(glGetUniformLocation(sp, "amb"), amb);
+        glUniform1f(glGetUniformLocation(sp, "amb"), house);
         glUniform1f(glGetUniformLocation(sp, "expo"), expo);
         upload(svao, svbo, &surf_buf);
         glDrawArrays(GL_TRIANGLES, 0, surf_buf.n);
@@ -916,7 +1113,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < n_lights; i++)
             {
                 light_t *L = &lights[i];
-                v3 p = add(L->pos, mul(L->axis, -0.45f));
+                v3 p = add(L->pos, mul(L->axis, L->axis.y > 0 ? 0.8f : -0.45f)); /* above the head, or above the truss */
                 float x = mvp[0] * p.x + mvp[4] * p.y + mvp[8] * p.z + mvp[12];
                 float y = mvp[1] * p.x + mvp[5] * p.y + mvp[9] * p.z + mvp[13];
                 float ww = mvp[3] * p.x + mvp[7] * p.y + mvp[11] * p.z + mvp[15];
@@ -933,7 +1130,7 @@ int main(int argc, char **argv)
             snprintf(status, sizeof(status), "waiting for host.elf (Art-Net + patch on UDP %d)", port && *port ? atoi(port) : VIZ_PORT);
         else
             snprintf(status, sizeof(status), "%d fixture%s   %s   haze %.1f  exposure %.2f  house %.2f", n_patch,
-                     n_patch == 1 ? "" : "s", alive ? "DMX live" : "no DMX", haze, expo, amb);
+                     n_patch == 1 ? "" : "s", alive ? "DMX live" : "no DMX", haze, expo, house);
         text(10 * sc, 8 * sc, sc, alive || !patch_valid ? V(.9f, .9f, .9f) : V(1, .4f, .3f), 1, status);
         text(10 * sc, (float)h - 26 * sc, sc, V(.6f, .6f, .65f), 1,
              "drag: orbit  right-drag: pan  wheel: zoom  [ ] haze  - = exposure  , . house light  L labels  B beams  F front  T top  Home");

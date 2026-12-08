@@ -84,7 +84,8 @@ Called once per FX tick for each running instance.
   jog; each tap lands on a beat, and the first tap of a sequence on a bar (a multiple of 4), so
   `math.floor(beat / 4)` counts bars. It travels in STATE (wire format 6), so the mirror computes
   the same beats as the Pi, give or take the link's latency. Beat-synced effects:
-  `fx/07-beatchase.lua`, `08-pulse`, `09-bounce`, `10-sweep` (movers), `11-palette`.
+  `fx/07-beatchase.lua`, `08-pulse`, `09-bounce`, `10-sweep` (movers), `11-palette`, `12-rave`
+  (punch, drop strobe and moving beams on pars and movers together), `13-hit`.
 - `fix`: the instance's channels, **in the order they were selected**, one table each:
 
 | field | read/write | meaning |
@@ -198,6 +199,9 @@ their parameters** (Q6, decided): `{definition, channels, params, fade-in}`. Rul
   - instances not running yet start, fading in over the cue time;
   - running instances that the new cue doesn't have fade out over the cue time and stop.
 - A cue with no effects stops all effects (cues are complete snapshots, like their values).
+- Goto puts the running effects back in the cue's stacking order: effects fading out underneath,
+  then the cue's in the order it recorded them, kept ones included. A layer recorded on top of a
+  look stays on top, even if it was already running from a cue that had it underneath.
 - Manually started effects mark the cue *modified*, like manual values.
 
 ## 7. Engine and execution

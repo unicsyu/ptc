@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PTC practice</title>
+<style>
+  :root { --bg: #0b0b0e; --panel: #15151b; --line: #2a2a33; --text: #e8e8ee; --dim: #8a8a96;
+          --good: #3ddc84; --ok: #ffd23f; --bad: #ff4d5e; --accent: #4da3ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+               font: 14px/1.35 system-ui, sans-serif; }
+  #app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto auto 1fr;
+         gap: 10px; padding: 10px; height: 100%; }
+  #stage { grid-column: 1; grid-row: 1; background: #000; position: relative; }
+  video { width: 100%; display: block; max-height: 62vh; background: #000; }
+  #rig { grid-column: 1; grid-row: 2; width: 100%; height: 170px; background: #08080a; display: block; }
+  #timeline { grid-column: 1; grid-row: 3; width: 100%; height: 46px; display: block; cursor: pointer; }
+  #side { grid-column: 2; grid-row: 1 / 5; display: flex; flex-direction: column; gap: 10px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .label { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .cue { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .name { color: var(--dim); font-size: 16px; }
+  .keys { font-family: ui-monospace, monospace; color: var(--accent); }
+  #next.soon { border-color: var(--ok); }
+  #next.beat { background: #3a3110; }
+  #count { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #countin { font-size: 64px; font-weight: 800; color: var(--ok); text-align: center; height: 76px; }
+  #track { font-size: 16px; }
+  #grade { font-size: 22px; font-weight: 700; min-height: 30px; }
+  #stats { color: var(--dim); }
+  #help { color: var(--dim); font-size: 12px; }
+  #help b { color: var(--text); font-weight: 600; }
+  #start { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+           background: rgba(0,0,0,.6); font-size: 22px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><video id="video" preload="auto" playsinline></video>
+    <div id="start">Click, or press Space, to start</div></div>
+  <canvas id="rig"></canvas>
+  <canvas id="timeline"></canvas>
+  <div id="side">
+    <div class="box"><div class="label">Track</div><div id="track">-</div><div id="tempo" class="name"></div>
+      <div id="clock" class="name">-</div></div>
+    <div class="box" id="now"><div class="label">Be on</div><div class="cue" id="nowcue">-</div>
+      <div class="name" id="nowname"></div></div>
+    <div class="box" id="next"><div class="label">Next</div><div class="cue" id="nextcue">-</div>
+      <div class="name" id="nextname"></div><div class="keys" id="nextkeys"></div>
+      <div id="count">-</div></div>
+    <div id="countin"></div>
+    <div class="box"><div class="label">Your Go (Enter)</div><div id="grade"></div><div id="stats"></div></div>
+    <div class="box" id="help">
+      <b>Space</b> play / pause &nbsp; <b>Enter</b> Go (scored) <br>
+      <b>← →</b> 5 s &nbsp; <b>Shift ← →</b> previous / next cue (2 bars before) <br>
+      <b>PgUp PgDn</b> previous / next track &nbsp; <b>Home</b> track start <br>
+      <b>- =</b> slower / faster (<span id="rate">1.00</span>×) &nbsp; <b>T</b> as the DJ plays it / original speed <br>
+      Click the timeline to seek. <br>
+      The rig under the video shows the lights as they look with every cue fired on time.
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const video = $("video"), rigCv = $("rig"), tlCv = $("timeline");
+let show, ti = 0, rig = null, chans = [], started = false;
+let presses = {}, misses = 0, errs = [];   // per track: cue index -> error (s)
+let asPlayed = true, speed = 1;            // at the set's tempo (show.bpm), times a practice speed
+
+// the video's rate: the track's own tempo -> the set's, then the practice speed
+function applyRate() {
+  const tr = track(), base = asPlayed ? show.bpm / tr.bpm : 1;
+  video.defaultPlaybackRate = video.playbackRate = base * speed;
+  $("rate").textContent = speed.toFixed(2);
+  $("tempo").textContent = asPlayed
+    ? "played at " + show.bpm + " BPM (" + base.toFixed(3) + "×), its own " + tr.bpm
+    : "original speed, " + tr.bpm + " BPM";
+}
+
+function fmt(t) {
+  const s = Math.max(0, t), m = Math.floor(s / 60);
+  return m + ":" + (s - m * 60).toFixed(1).padStart(4, "0");
+}
+function track() { return show.tracks[ti]; }
+
+async function load(i, play) {
+  ti = (i + show.tracks.length) % show.tracks.length;
+  const tr = track();
+  presses = {};
+  rig = null;
+  chans = tr.chans;
+  video.src = "/video/" + tr.n;
+  $("track").textContent = tr.n + ". " + tr.title;
+  const buf = await (await fetch("/rig/" + tr.n)).arrayBuffer();
+  if (track() === tr) rig = new Uint8Array(buf);
+  applyRate();
+  if (play) video.play();
+}
+
+// the cue to be on at t (index, -1 before the first) and the next one
+function where(t) {
+  const cues = track().cues;
+  let i = -1;
+  while (i + 1 < cues.length && cues[i + 1].t <= t) i++;
+  return i;
+}
+
+function go() {
+  const t = video.currentTime, cues = track().cues;
+  let best = -1, bd = 1e9;
+  cues.forEach((c, k) => { const d = Math.abs(t - c.t); if (d < bd) { bd = d; best = k; } });
+  const g = $("grade");
+  if (best < 0 || bd > 2) { g.textContent = "no cue near"; g.style.color = "var(--dim)"; return; }
+  const d = t - cues[best].t;
+  if (presses[best] === undefined) { presses[best] = d; errs.push(Math.abs(d)); }
+  const ms = Math.round(d * 1000), a = Math.abs(ms);
+  g.textContent = cues[best].cue + "  " + (a < 30 ? "on time" : (ms < 0 ? a + " ms early" : a + " ms late"));
+  g.style.color = a < 100 ? "var(--good)" : a < 250 ? "var(--ok)" : "var(--bad)";
+  stats();
+}
+function stats() {
+  const n = errs.length, mean = n ? errs.reduce((a, b) => a + b, 0) / n : 0;
+  $("stats").textContent = n + " Go" + (n == 1 ? "" : "s") + ", mean error " + Math.round(mean * 1000) +
+    " ms, " + misses + " missed";
+}
+
+function drawRig(t) {
+  const W = rigCv.width = rigCv.clientWidth * devicePixelRatio, H = rigCv.height = rigCv.clientHeight * devicePixelRatio;
+  const g = rigCv.getContext("2d");
+  g.fillStyle = "#08080a"; g.fillRect(0, 0, W, H);
+  if (!rig) return;
+  const n = chans.length, frames = rig.length / (n * 7);
+  const f = Math.min(frames - 1, Math.max(0, Math.floor(t * show.fps)));
+  const row = f * n * 7, parH = H * 0.24, beamH = H - parH;
+  const base = { 101: 0.3, 102: 0.7, 103: 0.5 };
+  const pars = [];
+  g.lineCap = "round";
+  for (let i = 0; i < n; i++) {
+    const o = row + i * 7, c = chans[i];
+    const r = rig[o], gr = rig[o + 1], b = rig[o + 2], k = rig[o + 3] / 255;
+    const col = "rgb(" + Math.round(r * k) + "," + Math.round(gr * k) + "," + Math.round(b * k) + ")";
+    if (c <= 8) { pars.push(col); continue; }
+    const x0 = (base[c] || 0.5) * W, y0 = beamH;
+    const ang = Math.max(-80, Math.min(80, (rig[o + 4] - 128) / 255 * 540 * 0.6)) * Math.PI / 180;
+    const len = beamH * (0.75 + (rig[o + 5] - 151) / 255 * 2);
+    if (k > 0.02) {
+      const w = (3 + (c == 103 ? rig[o + 6] / 255 * 14 : 0)) * devicePixelRatio;
+      g.strokeStyle = col; g.lineWidth = w; g.shadowColor = col; g.shadowBlur = 18 * k;
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + len * Math.sin(ang), y0 - len * Math.cos(ang)); g.stroke();
+      g.shadowBlur = 0;
+    }
+    g.fillStyle = "#3a3a44"; g.beginPath(); g.arc(x0, y0, 6 * devicePixelRatio, 0, 7); g.fill();
+  }
+  const pw = W / Math.max(1, pars.length), pad = 6 * devicePixelRatio;
+  pars.forEach((col, j) => {
+    g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 14;
+    g.fillRect(j * pw + pad, beamH + pad, pw - 2 * pad, parH - 2 * pad);
+  });
+  g.shadowBlur = 0;
+}
+
+function drawTimeline(t) {
+  const W = tlCv.width = tlCv.clientWidth * devicePixelRatio, H = tlCv.height = tlCv.clientHeight * devicePixelRatio;
+  const g = tlCv.getContext("2d"), tr = track(), D = tr.duration;
+  g.fillStyle = "#15151b"; g.fillRect(0, 0, W, H);
+  g.font = (11 * devicePixelRatio) + "px system-ui";
+  tr.cues.forEach((c, k) => {
+    const x = c.t / D * W, drop = /\.9$/.test(c.cue);
+    const p = presses[k];
+    g.fillStyle = p === undefined ? (drop ? "#ffd23f" : "#4da3ff")
+                : Math.abs(p) < 0.1 ? "#3ddc84" : Math.abs(p) < 0.25 ? "#ffd23f" : "#ff4d5e";
+    g.fillRect(x - 1, 0, 2 * devicePixelRatio, H * 0.55);
+    g.fillStyle = "#8a8a96"; g.fillText(c.cue, x + 3, H * 0.5);
+  });
+  g.fillStyle = "#fff"; g.fillRect(t / D * W - 1, 0, 2 * devicePixelRatio, H);
+  g.fillStyle = "#8a8a96"; g.fillText(fmt(t) + " / " + fmt(D), 4, H - 6);
+}
+
+let lastMissCheck = 0;
+function tick() {
+  if (show) {
+    const tr = track(), t = video.currentTime, cues = tr.cues;
+    const i = where(t), cur = cues[i], nx = cues[i + 1];
+    $("nowcue").textContent = cur ? cur.cue : "-";
+    $("nowname").textContent = cur ? cur.name + "  (" + cur.keys + ")" : "before the first cue";
+    const beat = 60 / tr.bpm;
+    if (nx) {
+      const dt = nx.t - t, beats = dt / beat;
+      $("nextcue").textContent = nx.cue;
+      $("nextname").textContent = nx.name + (/\.9$/.test(nx.cue) ? "  (drop)" : "");
+      $("nextkeys").textContent = "type " + nx.keys + ", Enter on the cut";
+      $("count").textContent = (dt / video.playbackRate).toFixed(1) + " s  ·  " + Math.ceil(beats) + " beats";
+      const soon = beats <= 4;
+      $("next").classList.toggle("soon", soon);
+      $("next").classList.toggle("beat", soon && (beats % 1) > 0.75);
+      $("countin").textContent = soon ? Math.ceil(beats) : "";
+    } else {
+      $("nextcue").textContent = "-"; $("nextname").textContent = "end of the track";
+      $("nextkeys").textContent = ""; $("count").textContent = fmt((tr.duration - t) / video.playbackRate) + " left";
+      $("countin").textContent = ""; $("next").classList.remove("soon", "beat");
+    }
+    const bt = (t - tr.first) / beat;
+    $("clock").textContent = fmt(t) + "  ·  bar " + (Math.floor(bt / 4) + 1) + "." + (Math.floor(bt) % 4 + 1);
+    // cues passed by more than 1 s without a Go count as missed (only while playing)
+    if (!video.paused) {
+      cues.forEach((c, k) => {
+        if (presses[k] === undefined && c.t > lastMissCheck - 0.01 && t - c.t > 1 && t - c.t < 2) {
+          presses[k] = Infinity; misses++; stats();
+        }
+      });
+    }
+    lastMissCheck = t - 1;
+    drawRig(t);
+    drawTimeline(t);
+  }
+  requestAnimationFrame(tick);
+}
+
+function seekCue(dir) {
+  const tr = track(), t = video.currentTime, i = where(t + 0.05);
+  const k = Math.max(0, Math.min(tr.cues.length - 1, i + (dir > 0 ? 1 : (t - (tr.cues[i] ? tr.cues[i].t : 0) < 4 * 60 / tr.bpm ? -1 : 0))));
+  video.currentTime = Math.max(0, tr.cues[k].t - 8 * 60 / tr.bpm);
+}
+
+function start() {
+  if (started) return;
+  started = true; $("start").remove(); video.play();
+}
+
+document.addEventListener("keydown", e => {
+  if (!show) return;
+  const k = e.key;
+  if (k === " ") { e.preventDefault(); if (!started) return start(); video.paused ? video.play() : video.pause(); }
+  else if (k === "Enter") { e.preventDefault(); go(); }
+  else if (k === "ArrowLeft" || k === "ArrowRight") {
+    e.preventDefault();
+    if (e.shiftKey) seekCue(k === "ArrowRight" ? 1 : -1);
+    else video.currentTime = Math.max(0, video.currentTime + (k === "ArrowRight" ? 5 : -5));
+  }
+  else if (k === "PageDown") { e.preventDefault(); load(ti + 1, !video.paused); }
+  else if (k === "PageUp") { e.preventDefault(); load(ti - 1, !video.paused); }
+  else if (k === "Home") { e.preventDefault(); video.currentTime = 0; }
+  else if (k === "-" || k === "=") { speed = Math.max(0.5, Math.min(1.5, speed + (k === "=" ? 0.05 : -0.05))); applyRate(); }
+  else if (k === "t" || k === "T") { asPlayed = !asPlayed; applyRate(); }
+});
+$("start").addEventListener("click", start);
+tlCv.addEventListener("click", e => {
+  const r = tlCv.getBoundingClientRect();
+  video.currentTime = (e.clientX - r.left) / r.width * track().duration;
+});
+video.addEventListener("ended", () => load(ti + 1, true));   // the set runs on
+video.addEventListener("loadedmetadata", () => applyRate());
+
+(async () => {
+  show = await (await fetch("/show.json")).json();
+  await load(0, false);
+  stats();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -16,7 +16,7 @@ fx {
   writes = { dim = "scale", red = "replace", green = "replace", blue = "replace" },
   params = {
     { "look", 1,   "look", 1, 7   },
-    { "bpm",  128, "bpm",  0, 300 },
+    { "bpm",  0, "bpm",  0, 300 },
   },
 }
 

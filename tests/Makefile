@@ -1,5 +1,5 @@
 REPO_ROOT := $(abspath ..)
-TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf linktest.host.elf luatest.host.elf fxtest.host.elf surftest.host.elf fxrun.host.elf mkshow.host.elf
+TARGETS := serialization.host.elf ptcscript.host.elf guishot.host.elf linktest.host.elf luatest.host.elf fxtest.host.elf surftest.host.elf fxrun.host.elf mkshow.host.elf showrun.host.elf
 
 LDLIBS ?= -lm
 

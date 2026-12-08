@@ -897,3 +897,14 @@ Asked in chat; the X-Touch in Mackie Control mode (bidirectional, touch-sensing 
 - **Knobs:** later; the wish is that they follow the fader assignment (to be discussed).
 - Faders don't go through the command line (it would change the selection): live operations (`LO_*`) carry them, as a link frame (OP) and on the mirror.
 
+
+---
+
+# The final's show: rave layer, hit, cue stacking order (2026-12-07)
+
+Asked in chat after the baseline (the pars following the background videos) looked "like traditional theater". The direction: fancier and flashier, a rave.
+- **Movers: beams all the time** (chosen over "mostly drops and hits"). Every cue has them on, in the track's colors, moving with the beat; slower in intros and breakdowns.
+- **Strobes and white hits: both programmed and manual** (chosen over either alone). Programmed: a drop version of a look (cue N.L.9) opens with a bar of white strobe. Manual: the hit.
+- **The hit is Bump Cue 99** (`HIT_LINE`), on F11 and the X-Touch's F1. A show keeps whatever it wants as its hit in cue 99; bumping adds its effects on top until the next Goto, and each bump fires them again. Decided by Claude, not objected to.
+- **A Goto restores the cue's stacking order.** Effects a cue keeps running used to keep their old place in the stack, so a layer recorded on top of a look (the rave layer's white strobe over the look's colors) ended up under the next track's look when it was already running from the previous track. Now effects fading out go underneath and the cue's effects follow in the order it recorded them, kept ones included. Phases and parameter fades are unchanged. Decided by Claude, as the fix for the case above.
+- **Tempo, follow-up:** the DJ plays the whole set at about 128 BPM and isn't expected to change it. Every look and the rave layer now follow the show's tempo (their `bpm` parameter is 0) instead of each track's own, and `make show` saves the show at 128, so it is in time before anyone taps. Tap tempo (F9 / Click) and Shift+jog stay, to adjust on the fly. The practice page plays each video at 128 (its own tempo stretched); the cue sheet's times stay on each video's own clock.

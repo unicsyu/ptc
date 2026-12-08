@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Render the show's background videos with the pars under them.
+"""Render the show's background videos with the rig under them.
 
     tools/showpreview.py MEDIA_DIR [TRACK ...] [--cues setups/cuesheet.txt]
-                         [--out preview] [--seconds S]
+                         [--show shows/SHOW20.PTC] [--out preview] [--seconds S]
 
-For each track in the cue sheet (setups/cuesheet.txt), runs every cue's look
-through tests/fxrun.host.elf (the console's own Lua and helpers) from its
-time to the next cue's, as if each cue were triggered exactly on time, and
-writes OUT/trackN.mp4: the video on top, the 8 pars as boxes below, with the
-audio. Build fxrun first: make -C tests fxrun.host.elf. Needs ffmpeg.
+For each track in the cue sheet (setups/cuesheet.txt), plays the show file
+through the engine with tests/showrun.host.elf, firing each cue exactly on
+its time (as a Goto), and writes OUT/trackN.mp4: the video on top, then the
+movers' beams (color, level, rough pan/tilt, the big one's zoom as width)
+over the 8 pars as boxes, with the audio. The cues' looks run as on the
+console, rave layer, drops and all, at the track's own tempo (the cue sheet's
+bpm), as if tapped along with the video at its own speed. Build first: make show, and
+make -C tests showrun.host.elf. Needs ffmpeg and PIL.
 """
 import argparse
+import math
 import os
-import re
 import subprocess
 import sys
 
+from PIL import Image, ImageDraw
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FPS = 30
-PARS = 8
-W, VH, SH = 960, 540, 100
+W, VH, BH, PH = 960, 540, 150, 40   # video, beam area, par row heights
 
 
 def parse(path):
@@ -29,12 +33,11 @@ def parse(path):
         if not line:
             continue
         if line[0] == "track":
-            cur = {"n": int(line[1]), "file": line[2], "cues": []}
+            cur = {"n": int(line[1]), "file": line[2], "bpm": float(line[4]), "cues": []}
             tracks.append(cur)
         else:
             m, s = line[1].split(":")
-            major, look = line[2].split(".")
-            cur["cues"].append((int(m) * 60 + float(s), int(major), int(look), line[3] if len(line) > 3 else ""))
+            cur["cues"].append((int(m) * 60 + float(s), line[2], line[3] if len(line) > 3 else ""))
     return tracks
 
 
@@ -44,40 +47,49 @@ def duration(path):
     return float(out)
 
 
-def fx_file(n):
-    for f in sorted(os.listdir(os.path.join(REPO, "fx"))):
-        if re.match(r"%02d-.*\.lua$" % (20 + n), f):
-            return os.path.join(REPO, "fx", f)
-    sys.exit("no fx/%02d-*.lua for track %d" % (20 + n, n))
+def run(show, track, total):
+    """Per frame, per patched channel: R G B dim pan tilt focus (0-255)."""
+    cues = "".join("%.3f %s\n" % (t, cue) for t, cue, _ in track["cues"])
+    p = subprocess.run([os.path.join(REPO, "tests", "showrun.host.elf"), "--bpm", str(track["bpm"]), show, str(FPS),
+                        "%.3f" % total],
+                       input=cues.encode(), capture_output=True, check=True)
+    chans = []
+    for line in p.stderr.decode().splitlines():
+        if line.startswith("chans"):
+            chans = [int(c) for c in line.split()[1:]]
+        else:
+            print(line, file=sys.stderr)
+    return chans, p.stdout
 
 
-def strip(track, total):
-    """Raw RGB frames (PARS x 1) for the whole track."""
-    fxrun = os.path.join(REPO, "tests", "fxrun.host.elf")
-    frames = round(total * FPS)
-    out = bytearray(frames * PARS * 3)
-    cues = track["cues"]
-    for k, (t0, major, look, _) in enumerate(cues):
-        t1 = cues[k + 1][0] if k + 1 < len(cues) else total
-        f0, f1 = round(t0 * FPS), min(round(t1 * FPS), frames)
-        if f1 <= f0:
-            continue
-        rgb = subprocess.run([fxrun, fx_file(major), str(PARS), str(FPS), "%.4f" % ((f1 - f0) / FPS), str(look)],
-                             capture_output=True, check=True).stdout
-        out[f0 * PARS * 3:f0 * PARS * 3 + len(rgb)] = rgb[:(f1 - f0) * PARS * 3]
-    return bytes(out), frames
-
-
-def boxes(raw, frames):
-    """Each par as a box with a gap: 4 px per par (3 lit, 1 dark)."""
-    out = bytearray(frames * PARS * 4 * 3)
-    for f in range(frames):
-        for i in range(PARS):
-            px = raw[(f * PARS + i) * 3:(f * PARS + i) * 3 + 3]
-            for j in range(3):
-                o = ((f * PARS + i) * 4 + j) * 3
-                out[o:o + 3] = px
-    return bytes(out)
+def draw(chans, raw, frames):
+    """Yield the rig panel (W x BH+PH, RGB bytes) for each frame."""
+    n = len(chans)
+    pars = [i for i, c in enumerate(chans) if c <= 8]
+    movers = [i for i, c in enumerate(chans) if c >= 101]
+    base = {101: 0.3, 102: 0.7, 103: 0.5}
+    for fr in range(frames):
+        row = raw[fr * n * 7:(fr + 1) * n * 7]
+        img = Image.new("RGB", (W, BH + PH), (8, 8, 10))
+        d = ImageDraw.Draw(img)
+        for i in movers:
+            r, g, b, dim, pan, tilt, focus = row[i * 7:i * 7 + 7]
+            k = dim / 255.0
+            col = (int(r * k), int(g * k), int(b * k))
+            x0, y0 = base.get(chans[i], 0.5) * W, BH
+            ang = math.radians(max(-80, min(80, (pan - 128) / 255.0 * 540 * 0.6)))
+            length = BH * (0.75 + (tilt - 151) / 255.0 * 2.0)
+            x1, y1 = x0 + length * math.sin(ang), y0 - length * math.cos(ang)
+            width = 3 + (focus / 255.0 * 14 if chans[i] == 103 else 0)
+            if k > 0.02:
+                d.line([(x0, y0), (x1, y1)], fill=col, width=int(width))
+            d.ellipse([x0 - 6, y0 - 6, x0 + 6, y0 + 6], fill=(60, 60, 60))
+        pw = W // max(1, len(pars))
+        for j, i in enumerate(pars):
+            r, g, b, dim = row[i * 7:i * 7 + 4]
+            k = dim / 255.0
+            d.rectangle([j * pw + 6, BH + 6, (j + 1) * pw - 6, BH + PH - 6], fill=(int(r * k), int(g * k), int(b * k)))
+        yield img.tobytes()
 
 
 def main():
@@ -85,6 +97,7 @@ def main():
     ap.add_argument("media")
     ap.add_argument("tracks", nargs="*", type=int)
     ap.add_argument("--cues", default=os.path.join(REPO, "setups", "cuesheet.txt"))
+    ap.add_argument("--show", default=os.path.join(REPO, "shows", "SHOW20.PTC"))
     ap.add_argument("--out", default=os.path.join(REPO, "preview"))
     ap.add_argument("--seconds", type=float, help="only the first S seconds")
     a = ap.parse_args()
@@ -96,16 +109,20 @@ def main():
         total = duration(video)
         if a.seconds:
             total = min(total, a.seconds)
-        raw, frames = strip(tr, total)
+        chans, raw = run(a.show, tr, total)
+        frames = len(raw) // (len(chans) * 7)
         dst = os.path.join(a.out, "track%d.mp4" % tr["n"])
         cmd = ["ffmpeg", "-v", "error", "-y", "-t", "%.3f" % total, "-i", video,
-               "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx1" % (PARS * 4), "-r", str(FPS), "-i", "pipe:0",
-               "-filter_complex",
-               "[0:v]fps=%d,scale=%d:%d,setsar=1[v];[1:v]scale=%d:%d:flags=neighbor,setsar=1[s];[v][s]vstack[o]"
-               % (FPS, W, VH, W, SH),
+               "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, BH + PH), "-r", str(FPS), "-i", "pipe:0",
+               "-filter_complex", "[0:v]fps=%d,scale=%d:%d,setsar=1[v];[v][1:v]vstack[o]" % (FPS, W, VH),
                "-map", "[o]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", dst]
-        subprocess.run(cmd, input=boxes(raw, frames), check=True)
+        ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        for panel in draw(chans, raw, frames):
+            ff.stdin.write(panel)
+        ff.stdin.close()
+        if ff.wait():
+            sys.exit("ffmpeg failed for track %d" % tr["n"])
         print(dst)
 
 

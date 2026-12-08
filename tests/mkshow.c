@@ -1,14 +1,16 @@
 /*
  * mkshow.c -- build a show file from setup scripts, without a console.
  *
- *   mkshow.host.elf OUT.PTC FILE.cmd [FILE.cmd ...]
+ *   mkshow.host.elf [--bpm N] OUT.PTC FILE.cmd [FILE.cmd ...]
  *
  * Runs each script's lines (setups/NAME.cmd: one command line per line, '#'
  * comments) through cmd_eval on a fresh offline engine, exactly as typing
  * them would, and writes the engine as a show file (wire.h format), ready for
  * Load (S n) from <repo>/shows/SHOWn.PTC. Confirmations are answered yes.
  * Load Effect reads <repo>/fx (found from this binary's path; $PTC_FX
- * overrides). Stops at the first error; warnings are printed.
+ * overrides). Stops at the first error; warnings are printed. --bpm saves
+ * the show with that tempo (otherwise the engine's default), so effects that
+ * follow the tempo are right before anyone taps.
  */
 #include <libgen.h>
 #include <stdio.h>
@@ -80,9 +82,17 @@ static int run_file(const char *path)
 
 int main(int argc, char **argv)
 {
+    double bpm = 0;
+    if (argc > 2 && !strcmp(argv[1], "--bpm"))
+    {
+        bpm = atof(argv[2]);
+        argv[2] = argv[0]; /* keep the program's name (and path) first */
+        argv += 2;
+        argc -= 2;
+    }
     if (argc < 3)
     {
-        fprintf(stderr, "usage: %s OUT.PTC FILE.cmd [FILE.cmd ...]\n", argv[0]);
+        fprintf(stderr, "usage: %s [--bpm N] OUT.PTC FILE.cmd [FILE.cmd ...]\n", argv[0]);
         return 2;
     }
     if (getenv("PTC_FX"))
@@ -101,6 +111,8 @@ int main(int argc, char **argv)
         if (run_file(argv[i]) < 0)
             return 1;
 
+    if (bpm > 0)
+        engine_set_bpm(&eng, (uint32_t)(bpm * 1000.0 + 0.5), now);
     int len = engine_serialize(&eng, 0, 0);
     uint8_t *buf = len > 0 ? malloc((size_t)len) : 0;
     if (!buf || engine_serialize(&eng, buf, (uint32_t)len) != len)
@@ -145,6 +157,7 @@ int main(int argc, char **argv)
     uint32_t nfx = 0;
     for (uint32_t s = 1; s <= MAX_FX; s++)
         nfx += eng.fx[s].ok;
-    printf("%s: %d bytes, %u cues, %u effects\n", argv[1], len, (unsigned)engine_cue_count(&eng), (unsigned)nfx);
+    printf("%s: %d bytes, %u cues, %u effects, %u.%u BPM\n", argv[1], len, (unsigned)engine_cue_count(&eng),
+           (unsigned)nfx, (unsigned)(eng.bpm_milli / 1000), (unsigned)(eng.bpm_milli % 1000 / 100));
     return 0;
 }

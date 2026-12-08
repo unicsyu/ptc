@@ -28,13 +28,14 @@ viz:
 pi:
 	$(MAKE) -C $(REPO_ROOT)/pos
 
-# the final's show file, compiled from the setup scripts (rig, effects, cues);
-# load it with S$(SHOW_SLOT). Not part of `all`; needs the host objects (make).
+# the final's show file, compiled from the setup scripts (rig, effects, cues),
+# saved at SHOW_BPM (the DJ plays the set at about 128); load it with S$(SHOW_SLOT). Not part of `all`; needs the host objects (make).
 SHOW_SLOT ?= 20
+SHOW_BPM ?= 128
 SHOW_SRC := setups/final.cmd setups/show.cmd
 show:
 	$(MAKE) -C $(REPO_ROOT)/tests mkshow.host.elf
-	$(REPO_ROOT)/tests/mkshow.host.elf $(REPO_ROOT)/shows/SHOW$(SHOW_SLOT).PTC $(addprefix $(REPO_ROOT)/,$(SHOW_SRC))
+	$(REPO_ROOT)/tests/mkshow.host.elf --bpm $(SHOW_BPM) $(REPO_ROOT)/shows/SHOW$(SHOW_SLOT).PTC $(addprefix $(REPO_ROOT)/,$(SHOW_SRC))
 
 clean:
 	$(MAKE) -C $(REPO_ROOT)/lib clean

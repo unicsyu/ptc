@@ -173,7 +173,7 @@ c1t8e27 7
 rq7.7T0
 
 # 7.5.1: 7.5 plus the movers, red, wandering (sweep) at intensity 0. Bump
-# (Pause) fires the flash on them: up to full, back to dark over 1 s. Going
+# (Pause) fires the flash on them: up to full, back to dark over 0.5 s. Going
 # into the cue fires it once too (a Goto starts its effects).
 Cq7.5q7.5.1
 g7.5.1
@@ -181,7 +181,7 @@ c101t103i100 0 0
 c101t103l270 160
 c101t103a0
 c101t103e10 8 40 15 180
-c101t103e6 1 100
+c101t103e6 0.5 100
 uq7.5.1
 
 # Leave the rig dark (pars at 0, nothing running) until the first Goto.

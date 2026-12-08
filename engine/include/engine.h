@@ -34,6 +34,11 @@
 #define FX_BUDGET 10000     /* Lua instructions per render call */
 #define FX_ARENA (256u * 1024u)
 #define XF_SPAN_MS 600000u  /* a manual crossfade is a Goto this long, pinned to the fader (engine_xfade) */
+#define DEFAULT_BPM_MILLI 120000u /* tempo before any tap: 120 BPM */
+#define BPM_MIN_MILLI 30000u
+#define BPM_MAX_MILLI 300000u
+#define TAP_MAX 8          /* taps averaged for the tempo */
+#define TAP_RESET_MS 2000  /* a longer gap starts a new tap sequence */
 #define DEFAULT_PAN_RANGE 540
 #define DEFAULT_TILT_RANGE 270
 
@@ -189,6 +194,13 @@ typedef struct show_engine
     uint16_t xf_pos;              // 0..1000
     uint32_t xf_start;
     uint32_t xf_from_cue;         // the current cue before it began
+
+    /* Tempo (tap): beat = (now - beat_origin) * bpm / 60000, read by effects
+     * as `beat` and `bpm` (FX.md 3.2). Live state, like blackout. */
+    uint32_t bpm_milli;           // beats per minute x 1000
+    uint32_t beat_origin;         // engine time of beat 0
+    uint8_t n_taps;               // recent taps (this side only, not on the wire)
+    uint32_t taps[TAP_MAX];
 } show_engine_t;
 
 /* lifecycle */
@@ -243,8 +255,20 @@ enum
     LO_XFADE,     /* u8 dir, u16 pos: engine_xfade */
     LO_BLACKOUT,  /* u8 on */
     LO_NUDGE,     /* u8 prop, i16 delta: add to prop on every selected channel (manual) */
+    LO_TAP,       /* (nothing): a tap of the tempo, at the receiver's clock (engine_tap) */
+    LO_BPM,       /* u32 bpm x 1000: set the tempo, keeping the beat count (engine_set_bpm) */
 };
 int engine_op(show_engine_t *e, const uint8_t *op, uint32_t len);
+
+/* Tempo (engine/src/engine.c). Beats since beat_origin, fractional. */
+double engine_beat(const show_engine_t *e, uint32_t now_ms);
+/* A tap at now: a beat lands here. Two or more taps within TAP_RESET_MS of
+ * each other set the tempo from their average; the first tap of a sequence
+ * is a downbeat (the beat count snaps to a multiple of 4), later ones snap to
+ * the nearest beat, so running effects keep their place. */
+void engine_tap(show_engine_t *e, uint32_t now_ms);
+/* Set the tempo (clamped), keeping the beat count at now. */
+void engine_set_bpm(show_engine_t *e, uint32_t bpm_milli, uint32_t now_ms);
 
 /* effects (engine/src/fx.c, FX.md) */
 /* Define slot from source text; on error the slot keeps its old script and

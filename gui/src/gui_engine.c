@@ -402,11 +402,31 @@ static void render_status(gui_t *g, show_engine_t *e)
         sb_puts(&sb, "--");
     gui_draw_string_align_right(buf, RAW_FB_W - MARGIN, y, C_DIM);
 
-    /* blackout: as loud as the offline pill, left of the uptime */
+    /* the tempo, left of the uptime, with a square that lights on each beat */
+    int left = RAW_FB_W - MARGIN - gui_text_width(buf) - 2 * FW;
+    {
+        char tb[24];
+        sb_t ts;
+        sb_init(&ts, tb, sizeof(tb));
+        sb_putu(&ts, e->bpm_milli / 1000);
+        sb_putc(&ts, '.');
+        sb_putu(&ts, e->bpm_milli / 100 % 10);
+        sb_puts(&ts, " BPM");
+        int tw = gui_text_width(tb);
+        left -= tw;
+        gui_draw_string(tb, left, y, C_DIM);
+        int64_t bm = (int64_t)(int32_t)(e->now_ms - e->beat_origin) * (int64_t)e->bpm_milli / 60000;
+        int lit = ((bm % 1000) + 1000) % 1000 < 200;
+        left -= FW + 12;
+        gui_draw_rect(left, STATUS_Y + 7, 12, 12, lit ? 0xFFD040 : C_LINE);
+        left -= 2 * FW;
+    }
+
+    /* blackout: as loud as the offline pill, left of the tempo */
     if (e->blackout)
     {
         static const char bo[] = " BLACKOUT ";
-        int bw = gui_text_width(bo), bx = RAW_FB_W - MARGIN - gui_text_width(buf) - 2 * FW - bw;
+        int bw = gui_text_width(bo), bx = left - bw;
         gui_draw_rect(bx, STATUS_Y + 1, bw, 22, C_OFFLINE_BG);
         gui_draw_string(bo, bx, y, 0xFFFFFF);
     }

@@ -5,6 +5,61 @@ void engine_init(show_engine_t *e)
 {
     memset(e, 0, sizeof(*e));
     INIT_LIST_HEAD(&e->cues);
+    e->bpm_milli = DEFAULT_BPM_MILLI;
+}
+
+/* ---------------------------------------------------------------- tempo */
+
+static uint32_t bpm_clamp(uint32_t b)
+{
+    return b < BPM_MIN_MILLI ? BPM_MIN_MILLI : b > BPM_MAX_MILLI ? BPM_MAX_MILLI : b;
+}
+
+double engine_beat(const show_engine_t *e, uint32_t now_ms)
+{
+    return (double)(int32_t)(now_ms - e->beat_origin) * (double)e->bpm_milli / 60000000.0;
+}
+
+/* beats x 1000 at now, by the current tempo (negative before the origin) */
+static int64_t beat_milli(const show_engine_t *e, uint32_t now_ms)
+{
+    return (int64_t)(int32_t)(now_ms - e->beat_origin) * (int64_t)e->bpm_milli / 60000;
+}
+
+/* move the origin so that the beat count at now is b (x 1000) at tempo bpm */
+static void beat_place(show_engine_t *e, int64_t b, uint32_t bpm, uint32_t now_ms)
+{
+    e->bpm_milli = bpm;
+    e->beat_origin = now_ms - (uint32_t)(b * 60000 / (int64_t)bpm);
+}
+
+void engine_set_bpm(show_engine_t *e, uint32_t bpm_milli, uint32_t now_ms)
+{
+    beat_place(e, beat_milli(e, now_ms), bpm_clamp(bpm_milli), now_ms);
+}
+
+void engine_tap(show_engine_t *e, uint32_t now_ms)
+{
+    if (e->n_taps && (int32_t)(now_ms - e->taps[e->n_taps - 1]) > TAP_RESET_MS)
+        e->n_taps = 0;
+    int first = e->n_taps == 0;
+    if (e->n_taps == TAP_MAX)
+    {
+        memmove(e->taps, e->taps + 1, sizeof(e->taps[0]) * (TAP_MAX - 1));
+        e->n_taps--;
+    }
+    e->taps[e->n_taps++] = now_ms;
+    uint32_t bpm = e->bpm_milli;
+    if (e->n_taps >= 2)
+    {
+        uint32_t span = now_ms - e->taps[0];
+        if (span)
+            bpm = bpm_clamp((uint32_t)(60000000ull * (uint32_t)(e->n_taps - 1) / span));
+    }
+    /* this tap is a beat: round the count to it (to a bar on the first tap) */
+    int64_t b = beat_milli(e, now_ms), unit = first ? 4000 : 1000;
+    int64_t k = b >= 0 ? (b + unit / 2) / unit : -((-b + unit / 2) / unit);
+    beat_place(e, k * unit, bpm, now_ms);
 }
 
 static void cue_free(cue_t *c)

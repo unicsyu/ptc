@@ -43,6 +43,7 @@ These keys never enter the buffer.
 | ← → | Patch tab: Channels / Types / Effects sub-view |
 | Ctrl+F / Ctrl+B | Scroll a page down / up |
 | F10 | Debug: show the raw key bytes under the command line (U12) |
+| F9 | Tap tempo (like the X-Touch's Click): effects read the beat (FX.md §3.2). The tempo shows in the status bar, with a square that flashes on each beat. |
 | F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi --reboot <repo>/main.bin`, which power-cycles the Pi first) with stdin = `/dev/null`, and reads the tty from its output. |
 
 Next and Prev travel on the wire as the internal tokens `>` and `<`. Clear-selection is `!`. None of the three can be typed.
@@ -303,11 +304,12 @@ Any Mackie Control unit works; the X-Touch must be in **MC** mode with the USB i
 | ▶ Play | Bump (like Pause) |
 | ■ Stop | Blackout on/off (blinks while on) |
 | ● Record | Update the current cue (lit while modified) |
-| Jog wheel | pan of the selected channels; tilt while **Scrub** is lit |
+| Jog wheel | pan of the selected channels; tilt while **Scrub** is lit; the tempo (0.1 BPM per step) while **Shift** is held |
+| Click | **tap tempo**: two or more taps set the BPM, each tap lands on a beat, the first of a sequence (after 2 s without taps) on a bar. Flashes on each beat |
 
 - **Motors** follow the live levels (cues, fades, typed commands, other faders), except under a hand: a held fader is never moved, and the surface ignores fader messages from a fader nobody touches.
-- **Scribble strips:** channel number on top, level in % below (`MUTE`, `no dim`, or `-` when not patched). The backlight is the fixture's live color (white without color; off when no channel is patched there). The 10-digit display shows the current cue, the 2-digit one the bank number (`SE` for selection mode).
+- **Scribble strips:** channel number on top, level in % below (`MUTE`, `no dim`, or `-` when not patched). The backlight is the fixture's live color (white without color; off when no channel is patched there). The 10-digit display shows the tempo in BPM (left three digits) and the current cue (right), the 2-digit one the bank number (`SE` for selection mode).
 - **Manual crossfade:** moving the master from the bottom starts a Goto to the next cue whose fades follow the fader instead of the clock (values, effect parameters, effects fading in and out). At the top the cue is complete; the master then ignores itself until released, and the motor brings it back to 0. Let go half way and it stays there, held. A Goto (typed, Next, Prev) takes over from wherever it is. On screen: `Master n%` in the status bar and `current, master n%` in the Cue List.
 - **Blackout** only changes the output: intensity 0 (the dimmer, or R/G/B/W on a fixture without one). Values, cues and the screen's levels are untouched; the status bar shows **BLACKOUT**.
-- **Connected,** each action goes to the Pi as an OP frame and is applied to the mirror at once; Next/Prev/Bump/Update go as immediate lines. Blackout and the crossfade are saved and synced (wire format 5).
+- **Connected,** each action goes to the Pi as an OP frame and is applied to the mirror at once; Next/Prev/Bump/Update go as immediate lines. Blackout and the crossfade are saved and synced (wire format 5), and so is the tempo (format 6: BPM and the beat phase, rebuilt against the receiver's clock).
 

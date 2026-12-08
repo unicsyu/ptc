@@ -78,6 +78,13 @@ Called once per FX tick for each running instance.
 
 - `t`: seconds since the instance started (float, from the engine clock, so the Pi and the host agree).
 - `p`: the instance's parameter values by name (`p.rate`). Already clamped to min/max.
+- Globals `beat` and `bpm`: the show's tempo. `beat` counts beats (fractional) on one clock shared
+  by every effect, so effects started at different times still hit the same beats; `bpm` is the
+  current tempo. The tempo is tapped (X-Touch **Click**, F9 on the console) or set with Shift +
+  jog; each tap lands on a beat, and the first tap of a sequence on a bar (a multiple of 4), so
+  `math.floor(beat / 4)` counts bars. It travels in STATE (wire format 6), so the mirror computes
+  the same beats as the Pi, give or take the link's latency. Beat-synced effects:
+  `fx/07-beatchase.lua`, `08-pulse`, `09-bounce`, `10-sweep` (movers), `11-palette`.
 - `fix`: the instance's channels, **in the order they were selected**, one table each:
 
 | field | read/write | meaning |

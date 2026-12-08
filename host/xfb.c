@@ -624,6 +624,11 @@ static void app_keycode(int key)
         execute(out, 0, 1);
         break;
     case CLA_KEY:
+        if (key == KEY_F(9)) /* tap tempo, like the X-Touch's Click */
+        {
+            surf_op(0, (uint8_t[]){LO_TAP}, 1);
+            break;
+        }
         if (!gui_key(&gui, key) && key == KEY_F(12))
         {
             if (ptclink_boot(&pl, repo) == 0)

@@ -190,6 +190,12 @@ static void button(surface_t *s, show_engine_t *e, uint32_t note, int down)
         op(s, b, 2);
         break;
     }
+    case MC_CLICK:
+    {
+        uint8_t b[1] = {LO_TAP};
+        op(s, b, 1);
+        break;
+    }
     case MC_RECORD:
         if (e->current_cue != CUE_NONE)
         {
@@ -204,10 +210,17 @@ static void button(surface_t *s, show_engine_t *e, uint32_t note, int down)
 
 static void jog(surface_t *s, show_engine_t *e, uint32_t v)
 {
-    (void)e;
     int32_t d = v < 64 ? (int32_t)v : -(int32_t)(v - 64);
     if (!d)
         return;
+    if (s->shift) /* Shift + jog: the tempo, 0.1 BPM per step */
+    {
+        int32_t bpm = (int32_t)e->bpm_milli + d * 100;
+        uint32_t u = bpm < 0 ? 0 : (uint32_t)bpm;
+        uint8_t b[5] = {LO_BPM, (uint8_t)u, (uint8_t)(u >> 8), (uint8_t)(u >> 16), (uint8_t)(u >> 24)};
+        op(s, b, 5);
+        return;
+    }
     uint8_t b[4] = {LO_NUDGE, (uint8_t)(s->scrub ? P_TILT : P_PAN), (uint8_t)d, (uint8_t)((uint16_t)d >> 8)};
     op(s, b, 4);
 }
@@ -417,7 +430,8 @@ static void lcd(surface_t *s, show_engine_t *e)
     }
 }
 
-/* the 10-digit display: the current cue, right-aligned, dots between parts;
+/* the 10-digit display: the tempo (BPM) in the left three digits, the current
+ * cue right-aligned in the other seven, dots between its parts;
  * the 2-digit one: the first channel on the faders (bank mode), or "SE" */
 static void segments(surface_t *s, show_engine_t *e)
 {
@@ -428,7 +442,7 @@ static void segments(surface_t *s, show_engine_t *e)
         char txt[16];
         cue_format(e->current_cue, txt);
         uint32_t k = 0;
-        for (int32_t j = (int32_t)strlen(txt) - 1; j >= 0 && k < 10; j--)
+        for (int32_t j = (int32_t)strlen(txt) - 1; j >= 0 && k < 7; j--)
         {
             if (txt[j] == '.')
                 continue;
@@ -438,6 +452,11 @@ static void segments(surface_t *s, show_engine_t *e)
             k++;
         }
     }
+    /* the tempo in the three left digits (the "bars" group), whole BPM */
+    uint32_t bpm = (e->bpm_milli + 500) / 1000;
+    seg[9] = bpm >= 100 ? (char)('0' + bpm / 100) : ' ';
+    seg[8] = (char)('0' + bpm / 10 % 10);
+    seg[7] = (char)('0' + bpm % 10);
     if (s->sel_mode)
         seg[11] = 'S', seg[10] = 'E';
     else
@@ -485,6 +504,9 @@ void surface_poll(surface_t *s, show_engine_t *e, uint32_t now_ms)
     led(s, MC_FFWD, engine_next_cue(e, e->current_cue) ? 0x7f : 0);
     led(s, MC_REWIND, engine_prev_cue(e, e->current_cue) ? 0x7f : 0);
     led(s, MC_PLAY, e->n_fxi ? 0x7f : 0);
+    /* Click (tap) flashes on each beat: lit for its first quarter */
+    int64_t bm = (int64_t)(int32_t)(e->now_ms - e->beat_origin) * (int64_t)e->bpm_milli / 60000;
+    led(s, MC_CLICK, ((bm % 1000) + 1000) % 1000 < 250 ? 0x7f : 0);
 
     lcd(s, e);
     segments(s, e);

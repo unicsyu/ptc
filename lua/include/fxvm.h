@@ -74,6 +74,10 @@ void fxvm_unload(fxvm_t *vm, uint32_t slot);
 int fxvm_render(fxvm_t *vm, uint32_t slot, double t, fx_fix_t *fix, uint32_t n, const double *params,
                 uint32_t budget, char *err, uint32_t errsz);
 
+/* The globals every render sees: `beat` (beats since the tempo's beat 0,
+ * fractional) and `bpm`. Set once per FX tick, before the renders. */
+void fxvm_set_clock(fxvm_t *vm, double beat, double bpm);
+
 uint32_t fxvm_mem_used(fxvm_t *vm);
 
 #endif

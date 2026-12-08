@@ -240,6 +240,9 @@ int engine_serialize(const show_engine_t *e, uint8_t *buf, uint32_t cap)
     w_u16(&w, e->xf_pos);
     w_u32(&w, elapsed(e->now_ms, e->xf_start));
     w_u32(&w, e->xf_from_cue);
+    /* format 6: the tempo, and where its beat 0 was */
+    w_u32(&w, e->bpm_milli);
+    w_u32(&w, (uint32_t)(e->now_ms - e->beat_origin));
     return w.err ? -1 : (int)w.len;
 }
 
@@ -469,6 +472,14 @@ int engine_deserialize(show_engine_t *e, const uint8_t *buf, uint32_t len)
         e->xf_from_cue = r_u32(&r);
         if (e->xf_pos > 1000)
             return fail(e);
+    }
+    if (format >= 6)
+    {
+        uint32_t bpm = r_u32(&r);
+        if (bpm < BPM_MIN_MILLI || bpm > BPM_MAX_MILLI)
+            return fail(e);
+        e->bpm_milli = bpm;
+        e->beat_origin = now - r_u32(&r);
     }
     if (r.err || r.pos != len)
         return fail(e);

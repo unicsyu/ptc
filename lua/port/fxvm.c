@@ -481,6 +481,15 @@ static void grow_pool(fxvm_t *vm, lua_State *L, uint32_t n)
     vm->pool_n = n;
 }
 
+void fxvm_set_clock(fxvm_t *vm, double beat, double bpm)
+{
+    lua_State *L = ptclua_L(vm->p);
+    lua_pushnumber(L, beat);
+    lua_setglobal(L, "beat");
+    lua_pushnumber(L, bpm);
+    lua_setglobal(L, "bpm");
+}
+
 int fxvm_render(fxvm_t *vm, uint32_t slot, double t, fx_fix_t *fix, uint32_t n, const double *params,
                 uint32_t budget, char *err, uint32_t errsz)
 {

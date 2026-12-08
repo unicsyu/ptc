@@ -86,6 +86,7 @@ uint32_t surface_strip_chan(const surface_t *s, const show_engine_t *e, uint32_t
 #define MC_STOP 0x5d
 #define MC_PLAY 0x5e
 #define MC_RECORD 0x5f
+#define MC_CLICK 0x59 /* tap tempo */
 #define MC_SCRUB 0x65
 #define MC_TOUCH 0x68 /* 0x68 + fader, 0x70 = master */
 #define MC_JOG_CC 0x3c

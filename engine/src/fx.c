@@ -665,6 +665,8 @@ void engine_fx_tick(show_engine_t *e)
     for (uint32_t c = 1; c <= MAX_CHAN; c++)
         if (e->chan[c])
             e->chan[c]->fx_mask = 0;
+    if (e->vm)
+        fxvm_set_clock(e->vm, engine_beat(e, now), (double)e->bpm_milli / 1000.0);
 
     for (uint32_t i = 0; i < e->n_fxi;)
     {

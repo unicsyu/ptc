@@ -26,6 +26,6 @@ function render(t, fix, p)
       if k < 0 then k = 0 end
       k = k * k                            -- 1 at its flash, 0 after `decay` seconds
     end
-    f.dim = (p.level - f.base.dim) * k     -- add: base + (level - base) * k
+    f.dim = (p.level - (f.base.dim or 0)) * k  -- add: base + (level - base) * k (no dimmer: skipped)
   end
 end

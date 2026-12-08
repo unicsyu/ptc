@@ -7,3 +7,4 @@ pi.log
 shows/
 *.d
 viz/ptcviz
+__pycache__/

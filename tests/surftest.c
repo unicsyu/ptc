@@ -344,6 +344,38 @@ static void test_display(void)
     CHECK(last_msg(0xb0, 0x4a) == '3', "bank display: 3");
 }
 
+static void test_tempo(void)
+{
+    printf("tap tempo (Click), Shift + jog, BPM display, beat LED\n");
+    setup();
+    for (int k = 0; k < 4; k++)
+    {
+        press(MC_CLICK);
+        run(500);
+    }
+    CHECK(e->bpm_milli > 118000 && e->bpm_milli < 122000, "Click taps the tempo: %u", e->bpm_milli);
+    note(MC_SHIFT, 1);
+    midi((uint8_t[]){0xb0, MC_JOG_CC, 0x05}, 3);
+    note(MC_SHIFT, 0);
+    uint32_t b = e->bpm_milli;
+    CHECK(b > 118500 && b < 122500, "Shift + jog: +0.5 BPM (%u)", b);
+    engine_set_bpm(e, 128000, now);
+    uint16_t sel[1] = {20};
+    engine_set_selection(e, sel, 1);
+    midi((uint8_t[]){0xb0, MC_JOG_CC, 0x03}, 3);
+    CHECK(e->bpm_milli == 128000, "the jog alone leaves the tempo");
+    surface_poll(&surf, e, now + 1000);
+    CHECK(last_msg(0xb0, 0x49) == '1' && last_msg(0xb0, 0x48) == '2' && last_msg(0xb0, 0x47) == '8',
+          "BPM display: 128");
+    e->beat_origin = e->now_ms; /* on a beat now: the Click LED is lit */
+    out_n = 0;
+    surface_poll(&surf, e, now + 2000);
+    CHECK(last_msg(0x90, MC_CLICK) == 0x7f, "Click lit on the beat");
+    e->beat_origin = e->now_ms - 300; /* past the first quarter at 128 BPM (469 ms) */
+    surface_poll(&surf, e, now + 3000);
+    CHECK(last_msg(0x90, MC_CLICK) == 0, "Click off between beats");
+}
+
 int main(void)
 {
     engine_init(e);
@@ -352,6 +384,7 @@ int main(void)
     test_transport();
     test_xfade();
     test_display();
+    test_tempo();
     engine_reset(e);
     engine_fx_free(e);
     printf("surftest: %d checks, %d failed\n", checks_run, checks_failed);

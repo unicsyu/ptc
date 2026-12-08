@@ -32,7 +32,7 @@
  */
 #include "engine.h"
 
-#define WIRE_FORMAT 5 /* 2 (no wheel table), 3 (no effects) and 4 (no blackout) are still read */
+#define WIRE_FORMAT 6 /* 2 (no wheel table), 3 (no effects), 4 (no blackout) and 5 (no tempo) are still read */
 
 typedef struct
 {

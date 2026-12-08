@@ -3,6 +3,7 @@
  * by in-memory pipes. The Pi side's pipe is small, like the real DMA queue,
  * so state transfers are chunked across polls.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -167,11 +168,14 @@ static int test_fx_read(uint32_t slot, char *file, uint32_t filesz, uint8_t **bu
 static int same_show(show_engine_t *a, show_engine_t *b)
 {
     static uint8_t x[1 << 17], y[1 << 17];
-    uint32_t na = a->now_ms, nb = b->now_ms;
-    a->now_ms = b->now_ms = 0; /* compare content, not clocks */
+    uint32_t na = a->now_ms, nb = b->now_ms, oa = a->beat_origin, ob = b->beat_origin;
+    a->now_ms = b->now_ms = 0; /* compare content, not clocks (the beat phase is checked apart) */
+    a->beat_origin = b->beat_origin = 0;
     int la = engine_serialize(a, x, sizeof(x)), lb = engine_serialize(b, y, sizeof(y));
     a->now_ms = na;
     b->now_ms = nb;
+    a->beat_origin = oa;
+    b->beat_origin = ob;
     return la > 0 && la == lb && !memcmp(x, y, la);
 }
 
@@ -319,6 +323,20 @@ int main(void)
     linkhost_op(&lh, (uint8_t[]){0x7f}, 1);
     run(300);
     CHECK(pi_eng.version == v, "bad OPs are ignored");
+
+    /* the tempo travels in STATE, its phase rebuilt against the mirror's clock */
+    linkhost_op(&lh, (uint8_t[]){LO_BPM, 0x00, 0xf4, 0x01, 0x00}, 5); /* 128000 = 128 BPM */
+    run(300);
+    CHECK(pi_eng.bpm_milli == 128000 && mirror.bpm_milli == 128000, "tempo on both (%u %u)", pi_eng.bpm_milli,
+          mirror.bpm_milli);
+    for (int k = 0; k < 4; k++)
+    {
+        linkhost_op(&lh, (uint8_t[]){LO_TAP}, 1);
+        run(500); /* 120 BPM */
+    }
+    double bp = engine_beat(&pi_eng, pi_eng.now_ms), bm = engine_beat(&mirror, mirror.now_ms);
+    CHECK(pi_eng.bpm_milli > 114000 && pi_eng.bpm_milli < 126000, "taps every 500 ms (as the Pi polls): %u", pi_eng.bpm_milli);
+    CHECK(mirror.bpm_milli == pi_eng.bpm_milli && fabs(bp - bm) < 0.05, "same beat on both: %.3f %.3f", bp, bm);
 
     engine_fx_free(&pi_eng);
     engine_fx_free(&mirror);

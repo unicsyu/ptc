@@ -7,6 +7,8 @@
  *      type 2 = RGB + pan/tilt (5 slots: R G B pan tilt, pan 540, tilt 270),
  *      channel 10 at 20.
  */
+#include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -412,6 +414,88 @@ static void test_speed(void)
     CHECK(fxvm_mem_used(e->vm) <= mem + 4096, "no growth per frame: %u -> %u", mem, fxvm_mem_used(e->vm));
 }
 
+static void test_tempo(void)
+{
+    printf("tempo (tap, beat in Lua)\n");
+    setup();
+    CHECK(e->bpm_milli == DEFAULT_BPM_MILLI, "default tempo %u", e->bpm_milli);
+    /* four taps 468 ms apart: 128.2 BPM, and a beat on the last tap */
+    uint32_t t0 = now + 1234;
+    for (int k = 0; k < 4; k++)
+        engine_tap(e, t0 + 468u * (uint32_t)k);
+    uint32_t last = t0 + 468 * 3;
+    CHECK(e->bpm_milli > 128000 && e->bpm_milli < 128400, "tapped tempo %u", e->bpm_milli);
+    double b = engine_beat(e, last);
+    CHECK(fabs(b - floor(b + 0.5)) < 0.01, "a beat on the tap: %.4f", b);
+    /* the first tap of a sequence is a downbeat */
+    engine_tap(e, last + 5000);
+    b = engine_beat(e, last + 5000);
+    CHECK(fabs(b / 4 - floor(b / 4 + 0.5)) < 0.003, "first tap lands on a bar: %.4f", b);
+    CHECK(e->bpm_milli > 128000 && e->bpm_milli < 128400, "one tap keeps the tempo %u", e->bpm_milli);
+    /* a new tempo keeps the count */
+    b = engine_beat(e, last + 6000);
+    engine_set_bpm(e, 140000, last + 6000);
+    CHECK(e->bpm_milli == 140000 && fabs(engine_beat(e, last + 6000) - b) < 0.002, "set bpm keeps the beat");
+    engine_set_bpm(e, 1000, last + 6000);
+    CHECK(e->bpm_milli == BPM_MIN_MILLI, "clamped %u", e->bpm_milli);
+    CHECK(engine_op(e, (uint8_t[]){LO_BPM, 0x00, 0xf4, 0x01, 0x00}, 5) == 0 && e->bpm_milli == 128000, "LO_BPM");
+    CHECK(engine_op(e, (uint8_t[]){LO_BPM, 1}, 2) == -1, "short LO_BPM refused");
+
+    /* Lua sees beat and bpm: dim = 100 * fraction of the beat, red = bpm */
+    CHECK(define(1, "beat.lua", "fx { name = 'b', writes = { dim = 'replace' } }\n"
+                                "function render(t, fix, p) for i, f in ipairs(fix) do f.dim = (beat % 1) * 100 end end\n") == 0,
+          "define: %s", err);
+    engine_set_bpm(e, 120000, now); /* a beat every 500 ms */
+    uint16_t c1 = 1;
+    engine_fx_start(e, 1, &c1, 1, 0, 0, 0);
+    e->beat_origin = now + 5; /* beat 0 at the next tick */
+    run(5 + 250 + 5);
+    double frac = engine_beat(e, e->fx_last_ms);
+    frac -= floor(frac);
+    CHECK(abs((int)e->dmx[1] - (int)(frac * 255 + 0.5)) <= 2, "dim follows the beat: dmx %u, beat frac %.3f", e->dmx[1],
+          frac);
+    engine_fx_stop(e, 0, 0, 0, 0);
+}
+
+/* every effect shipped in fx/ loads and runs without an error */
+static void test_repo_effects(void)
+{
+    printf("the effects in fx/\n");
+    DIR *d = opendir("../fx");
+    CHECK(d != 0, "open ../fx");
+    if (!d)
+        return;
+    struct dirent *de;
+    int n = 0;
+    static const uint16_t all[] = {1, 2, 3, 4, 10};
+    while ((de = readdir(d)))
+    {
+        size_t l = strlen(de->d_name);
+        if (l < 5 || strcmp(de->d_name + l - 4, ".lua"))
+            continue;
+        char path[300];
+        snprintf(path, sizeof(path), "../fx/%s", de->d_name);
+        FILE *f = fopen(path, "r");
+        static char src[FX_SRC_MAX + 1];
+        size_t len = f ? fread(src, 1, FX_SRC_MAX, f) : 0;
+        if (f)
+            fclose(f);
+        src[len] = 0;
+        setup();
+        for (uint32_t c = 1; c <= 4; c++)
+            engine_set_prop(e, c, P_DIM, 255, 0, 1);
+        CHECK(define(1, de->d_name, src) == 0, "%s loads: %s", de->d_name, err);
+        engine_fx_start(e, 1, all, 5, 0, 0, 0);
+        run(3000);
+        CHECK(e->n_fxi == 1 && !e->fxi[0].failed && !e->fx_msg[0], "%s runs: %s", de->d_name, e->fx_msg);
+        engine_fx_stop(e, 0, 0, 0, 0);
+        run(10);
+        n++;
+    }
+    closedir(d);
+    CHECK(n >= 11, "%d effects found", n);
+}
+
 int main(void)
 {
     engine_init(e);
@@ -422,6 +506,8 @@ int main(void)
     test_fades();
     test_errors();
     test_helpers();
+    test_tempo();
+    test_repo_effects();
     test_speed();
     engine_fx_free(e);
     engine_reset(e);

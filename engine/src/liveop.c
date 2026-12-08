@@ -80,6 +80,15 @@ int engine_op(show_engine_t *e, const uint8_t *op, uint32_t len)
         }
         break;
     }
+    case LO_TAP:
+        engine_tap(e, e->now_ms);
+        break;
+    case LO_BPM:
+        if (len < 5)
+            return -1;
+        engine_set_bpm(e, (uint32_t)op[1] | (uint32_t)op[2] << 8 | (uint32_t)op[3] << 16 | (uint32_t)op[4] << 24,
+                       e->now_ms);
+        break;
     default:
         return -1;
     }

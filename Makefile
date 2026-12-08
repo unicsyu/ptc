@@ -3,7 +3,7 @@ REPO_ROOT := $(abspath .)
 
 all: host.elf main.bin
 
-.PHONY: viz
+.PHONY: viz show
 
 deps:
 	$(MAKE) -C $(REPO_ROOT)/lib
@@ -27,6 +27,14 @@ viz:
 
 pi:
 	$(MAKE) -C $(REPO_ROOT)/pos
+
+# the final's show file, compiled from the setup scripts (rig, effects, cues);
+# load it with S$(SHOW_SLOT). Not part of `all`; needs the host objects (make).
+SHOW_SLOT ?= 20
+SHOW_SRC := setups/final.cmd setups/show.cmd
+show:
+	$(MAKE) -C $(REPO_ROOT)/tests mkshow.host.elf
+	$(REPO_ROOT)/tests/mkshow.host.elf $(REPO_ROOT)/shows/SHOW$(SHOW_SLOT).PTC $(addprefix $(REPO_ROOT)/,$(SHOW_SRC))
 
 clean:
 	$(MAKE) -C $(REPO_ROOT)/lib clean

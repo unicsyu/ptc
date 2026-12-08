@@ -31,7 +31,7 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 - `tests/ptcscript.c` runs `.ptc` scripts: lines of raw token keys (`> c1t5a50`), status asserts (`= warn`, `=~ text`), state asserts (`? dmx 101 128`, `? chan 1 at 128`, `? sel 5 4 3`), and clock steps (`~ 1500`). The full syntax is in the file's header comment. Add a test by adding a `.ptc` file to `tests/scripts/`.
 - `tests/serialization.c` is a field-by-field check of the wire format.
 - `tests/linktest.c` runs the host↔Pi protocol end to end in memory.
-- `tests/fxtest.c` covers effects in the engine (definitions, blending, units, stacking, splitting, fades, script errors, budget, helpers) and prints the host cost of a 24-fixture effect.
+- `tests/fxtest.c` covers effects in the engine (definitions, blending, units, stacking, splitting, fades, script errors, budget, helpers) and prints the host cost of a 24-fixture effect. It also runs every `fx/*.lua` for 3 s.
 - `tests/surftest.c` drives the control surface with MIDI bytes against an offline engine: faders, buttons, jog, blackout, the manual crossfade (also through the wire), strip text, colors and the cue display.
 - `tests/luatest.c` checks `lua/port/pmath.c` against libm, number formatting and parsing against printf/strtod, and runs the shared Lua bench (`lua/port/bench.c`).
 - `tests/guishot.c` drives the UI headless from a script (`scripts/demo.shot`: keys, clock steps, link state) and writes PPM screenshots to `tests/shots/` (`make -C tests shots`; view with `convert x.ppm x.png`). Use it to check UI changes without a display.
@@ -111,6 +111,12 @@ cd tests && ./ptcscript.host.elf scripts/cues.ptc            # one script
 **Setup scripts:** `setups/*.cmd` hold command lines (one per line, `#` comments), e.g. `setups/movers.cmd` defines the bench movers' types (2, 3, with color wheels) and patches them as 101–103.
 - `tools/typeinto.py FILE` types a script into a running `host.elf` window. It sends key events with `xdotool --window`; the client window is the one sized at an exact multiple of 1280×720, not the WM frame that is also named "PTC". It checks the reply color after each line and stops on anything but OK.
 - `host/ptcctl.host.elf --yes --file FILE` runs a script without the GUI, but only while no console has the tty open.
+
+**The show (the final, a DJ set of seven tracks with background videos):** the pars follow the videos.
+- `fx/21-*.lua` … `fx/27-*.lua` hold one effect per track. Its `look` parameter picks one repeated visual pattern of that video, and its `bpm` parameter is the track's measured tempo (0 = the tapped one). Every look counts beats from its trigger (`b = t * bpm / 60`, `retrigger = true`), so a Goto on the video's cut lines it up, and going to the cue again (or Pause) restarts it.
+- `setups/show.cmd` (after `final.cmd`) loads every effect (01–11 for busking, 21–27) and records cue N.L = track N, look L on pars 1–8, Time 0, movers dark; it ends with the rig dark. `setups/cuesheet.txt` lists where each cue starts in each video (bar, time).
+- `make show` compiles `final.cmd` + `show.cmd` into the show file `shows/SHOW20.PTC` (`SHOW_SLOT=n` for another slot) with `tests/mkshow.host.elf OUT.PTC FILE.cmd...`: it runs the lines through `cmd_eval` on an offline engine (confirmations answered yes, stops at the first error), writes the engine, then reads the file back and checks that it plays. The `.cmd` files stay the source; rebuild after editing them or an effect.
+- `tools/showpreview.py MEDIA_DIR [TRACK...]` renders `preview/trackN.mp4`: the video with the 8 pars under it, following the cue sheet. It runs the looks through `tests/fxrun.host.elf` (`make -C tests fxrun.host.elf`), which renders one script through the real `fxvm` to raw RGB frames.
 
 Hardware test loop: `pi --reboot <bin> < /dev/null` power-cycles the Pi, loads, and exits; then talk to `/dev/ttyUSB0` at 1152000 (`tools/uarttest.py`, `tools/readtty.py SECONDS` for raw mini-UART output, `ptcctl`).
 

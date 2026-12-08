@@ -1,0 +1,130 @@
+# The show's cue sheet: where each look starts in each background video.
+# Cue N.L = track N, look L = effect 20+N (fx/2N-*.lua) with look L on pars 1-8
+# (setups/show.cmd records them). Times are from the start of the video file;
+# bars come from the beat grid measured on the audio (bpm, first = first beat).
+# tools/showpreview.py renders each video with the pars under it from this file.
+#
+#   track N FILE bpm BPM first SECONDS
+#   BAR TIME CUE NAME
+
+track 1 1_eat_sleep_rave.mov bpm 128 first 0.032
+   1  0:00.03  1.1   dots
+  21  0:37.53  1.2   orange
+  33  1:00.03  1.3   words
+  49  1:30.03  1.4   icons
+  65  2:00.03  1.3   words
+  77  2:22.53  1.5   sleep
+  85  2:37.53  1.6   pairs
+ 101  3:07.53  1.3   words
+ 117  3:37.53  1.4   icons
+ 133  4:07.53  1.3   words
+ 149  4:37.53  1.7   repeat
+
+track 2 2_come_back_home.mov bpm 132 first 0.441
+   1  0:00.44  2.1   ticket
+  17  0:29.53  2.2   laptop
+  33  0:58.62  2.3   key
+  49  1:27.71  2.5   arrow
+  56  1:40.44  2.6   roads
+  73  2:11.35  2.1   ticket
+  81  2:25.90  2.4   keycrm
+  89  2:40.44  2.2   laptop
+  97  2:54.99  2.3   key
+ 113  3:24.08  2.5   arrow
+ 120  3:36.80  2.6   roads
+ 129  3:53.17  2.7   sand
+ 136  4:05.90  2.8   torn
+ 144  4:20.44  2.6   roads
+ 153  4:36.80  2.9   door
+ 157  4:44.08  2.10  doorcrm
+ 165  4:58.62  2.9   door
+
+track 3 3_when_summer_dies.mov bpm 128 first 0.411
+   1  0:00.41  3.1   intro
+   9  0:15.41  3.2   face
+  21  0:37.91  3.3   lyrics
+  49  1:30.41  3.4   smoke
+  57  1:45.41  3.5   bloomw
+  65  2:00.41  3.6   spiral
+  69  2:07.91  3.3   lyrics
+  94  2:54.79  3.2   face
+ 102  3:09.79  3.4   smoke
+ 105  3:15.41  3.7   kaleido
+ 113  3:30.41  3.8   red
+ 117  3:37.91  3.6   spiral
+ 125  3:52.91  3.3   lyrics
+ 141  4:22.91  3.4   smoke
+ 149  4:37.91  3.8   red
+ 158  4:54.79  3.2   face
+ 165  5:07.91  3.9   bloomr
+ 173  5:22.91  3.10  outro
+
+track 4 4_dominator.mov bpm 128 first 0.007
+   1  0:00.01  4.1   words
+   5  0:07.51  4.2   swap
+  13  0:22.51  4.4   stripes
+  29  0:52.51  4.3   icons
+  45  1:22.51  4.5   violet
+  53  1:37.51  4.2   swap
+  55  1:41.26  4.4   stripes
+  69  2:07.51  4.3   icons
+ 101  3:07.51  4.6   end
+
+track 5 5_pachaacid.mov bpm 129 first 0.032
+   1  0:00.03  5.1   cherry
+   9  0:14.92  5.2   pink
+  17  0:29.80  5.3   grid
+  25  0:44.68  5.4   big
+  33  0:59.57  5.5   purple
+  49  1:29.33  5.6   dial
+  65  1:59.10  5.7   wave
+  81  2:28.87  5.8   bigpink
+  89  2:43.75  5.9   cream
+  97  2:58.64  5.3   grid
+ 105  3:13.52  5.10  wave2
+ 113  3:28.40  5.4   big
+ 121  3:43.29  5.5   purple
+ 137  4:13.06  5.6   dial
+ 145  4:27.94  5.7   wave
+ 153  4:42.82  5.3   grid
+ 161  4:57.71  5.4   big
+ 169  5:12.59  5.9   cream
+ 177  5:27.47  5.10  wave2
+ 185  5:42.36  5.3   grid
+ 193  5:57.24  5.7   wave
+ 201  6:12.13  5.6   dial
+ 209  6:27.01  5.9   cream
+ 217  6:41.89  5.3   grid
+ 225  6:56.78  5.10  wave2
+ 233  7:11.66  5.11  outro
+
+track 6 6_renegade_master.mov bpm 124.68 first 0.111
+   1  0:00.11  6.1   grain
+  28  0:52.08  6.5   hits
+  29  0:54.01  6.1   grain
+  56  1:45.98  6.4   lips
+  57  1:47.91  6.1   grain
+  76  2:24.48  6.3   spot
+  77  2:26.41  6.2   teeth
+  81  2:34.11  6.5   hits
+  85  2:41.80  6.1   grain
+  93  2:57.20  6.2   teeth
+ 101  3:12.60  6.1   grain
+ 128  4:04.58  6.4   lips
+ 134  4:16.13  6.2   teeth
+ 146  4:39.23  6.1   grain
+ 152  4:50.78  6.3   spot
+ 156  4:58.47  6.1   grain
+ 171  5:27.35  6.5   hits
+ 173  5:31.20  6.1   grain
+ 177  5:38.90  6.6   outro
+
+track 7 7_phanthom.mov bpm 117.02 first 0.068
+   1  0:00.07  7.1   small
+   9  0:16.48  7.2   blocks
+  25  0:49.29  7.3   eq
+  41  1:22.11  7.4   figure
+  57  1:54.92  7.5   red
+  73  2:27.74  7.6   shrink
+  89  3:00.55  7.4   figure
+ 113  3:49.77  7.7   checker

@@ -8,3 +8,4 @@ shows/
 *.d
 viz/ptcviz
 __pycache__/
+preview/

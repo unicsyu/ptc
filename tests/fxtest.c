@@ -259,6 +259,43 @@ static void test_stack_and_params(void)
     CHECK(engine_fx_start(e, 9, &c2, 1, 0, 0, 0) == -1, "undefined slot refused");
 }
 
+/* A Goto puts the running effects back in the cue's recorded order, so a
+ * layer recorded on top of a look stays on top, even when it was already
+ * running (kept, phase and all) from a cue that had it underneath. */
+static void test_cue_order(void)
+{
+    printf("a Goto restores the cue's stacking order\n");
+    setup();
+    CHECK(define(1, "01-low.lua", "fx { name = 'low', writes = { dim = 'replace' } }\n"
+                                  "function render(t, fix, p) for i, f in ipairs(fix) do f.dim = 10 end end\n") == 0,
+          "define low: %s", err);
+    CHECK(define(2, "02-high.lua", "fx { name = 'high', writes = { dim = 'replace' } }\n"
+                                   "function render(t, fix, p) for i, f in ipairs(fix) do f.dim = 90 end end\n") == 0,
+          "define high: %s", err);
+    uint16_t c1 = 1;
+    engine_fx_start(e, 2, &c1, 1, 0, 0, 0);
+    engine_fx_start(e, 1, &c1, 1, 0, 0, 0);
+    run(40);
+    CHECK(e->dmx[1] == 26, "high, then low on top: 10%% = 26, got %u", e->dmx[1]);
+    engine_record(e, 2000000, 0);
+    engine_fx_stop(e, 1, &c1, 1, 0);
+    engine_fx_stop(e, 2, &c1, 1, 0);
+    run(40);
+    engine_fx_start(e, 1, &c1, 1, 0, 0, 0);
+    engine_fx_start(e, 2, &c1, 1, 0, 0, 0);
+    run(40);
+    CHECK(e->dmx[1] == 230, "low, then high on top: 90%% = 230, got %u", e->dmx[1]);
+    engine_record(e, 3000000, 0);
+
+    engine_goto(e, engine_find_cue(e, 2000000), 0);
+    run(40);
+    CHECK(e->n_fxi == 2 && e->fxi[0].slot == 2 && e->fxi[1].slot == 1, "cue 2's order: high, low");
+    CHECK(e->dmx[1] == 26, "both kept, low back on top: got %u", e->dmx[1]);
+    engine_goto(e, engine_find_cue(e, 3000000), 0);
+    run(40);
+    CHECK(e->dmx[1] == 230, "and cue 3's again: got %u", e->dmx[1]);
+}
+
 static void test_fades(void)
 {
     printf("fade in / out\n");
@@ -503,6 +540,7 @@ int main(void)
     test_blend();
     test_units();
     test_stack_and_params();
+    test_cue_order();
     test_fades();
     test_errors();
     test_helpers();

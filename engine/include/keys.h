@@ -35,6 +35,9 @@
 #define TOK_EFFECT 'e'    /* FX.md */
 #define TOK_FXLOAD 'E'    /* Load Effect: fx/NN-*.lua from the host */
 #define TOK_BUMP 'b'      /* Bump [Cue n]: fire a cue's effects again; Pause = the current cue */
+/* The hit: F11 on the console, F1 on the X-Touch. Bumps cue 99, where a show
+ * keeps its hit (the final's: a white flash on everything, fx/13-hit.lua). */
+#define HIT_LINE "bq99"
 #define TOK_WHEEL 'w' /* color wheel table in a type definition */
 #define TOK_DOT '.'
 #define TOK_SEP ' '

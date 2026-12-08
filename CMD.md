@@ -43,6 +43,7 @@ These keys never enter the buffer.
 | ← → | Patch tab: Channels / Types / Effects sub-view |
 | Ctrl+F / Ctrl+B | Scroll a page down / up |
 | F10 | Debug: show the raw key bytes under the command line (U12) |
+| F11 | The hit: Bump Cue 99 (`bq99`), where a show keeps its hit (the final's: a white flash on everything, `fx/13-hit.lua`). Sent immediately. Like the X-Touch's F1. |
 | F9 | Tap tempo (like the X-Touch's Click): effects read the beat (FX.md §3.2). The tempo shows in the status bar, with a square that flashes on each beat. |
 | F12 | Bootload the Pi (host only): runs `$PTC_BOOT_CMD` (default `pi --reboot <repo>/main.bin`, which power-cycles the Pi first) with stdin = `/dev/null`, and reads the tty from its output. |
 
@@ -184,6 +185,7 @@ Clamping is done **on the host while typing**: the buffer is rewritten (`a150` �
   - an effect the cue has that already runs on exactly the same channels keeps running (same phase), and its parameters fade to the cue's;
   - the cue's other effects start, fading in;
   - running effects the cue doesn't have fade out. A cue without effects stops them all.
+  - the effects then stack in the cue's recorded order (those fading out underneath), whatever order they ran in before.
   - An effect whose definition is no longer loaded is skipped.
 
 ### Patch
@@ -305,6 +307,7 @@ Any Mackie Control unit works; the X-Touch must be in **MC** mode with the USB i
 | ■ Stop | Blackout on/off (blinks while on) |
 | ● Record | Update the current cue (lit while modified) |
 | Jog wheel | pan of the selected channels; tilt while **Scrub** is lit; the tempo (0.1 BPM per step) while **Shift** is held |
+| F1 | **the hit**: Bump Cue 99, like F11 on the console |
 | Click | **tap tempo**: two or more taps set the BPM, each tap lands on a beat, the first of a sequence (after 2 s without taps) on a bar. Flashes on each beat |
 
 - **Motors** follow the live levels (cues, fades, typed commands, other faders), except under a hand: a held fader is never moved, and the surface ignores fader messages from a fader nobody touches.

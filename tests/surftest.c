@@ -215,6 +215,8 @@ static void test_transport(void)
     CHECK(!strcmp(last_line, "<"), "Rewind = Prev");
     press(MC_PLAY);
     CHECK(!strcmp(last_line, "b"), "Play = Bump");
+    press(MC_F1);
+    CHECK(!strcmp(last_line, "bq99"), "F1 = the hit, Bump Cue 99 (%s)", last_line);
     press(MC_RECORD);
     CHECK(!strcmp(last_line, "uq1"), "Record = Update the current cue (%s)", last_line);
 

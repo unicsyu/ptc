@@ -629,6 +629,11 @@ static void app_keycode(int key)
             surf_op(0, (uint8_t[]){LO_TAP}, 1);
             break;
         }
+        if (key == KEY_F(11)) /* the hit, like the X-Touch's F1 */
+        {
+            execute(HIT_LINE, 0, 1);
+            break;
+        }
         if (!gui_key(&gui, key) && key == KEY_F(12))
         {
             if (ptclink_boot(&pl, repo) == 0)

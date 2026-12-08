@@ -506,6 +506,9 @@ void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms)
     uint32_t now = e->now_ms, before = e->n_fxi;
     uint8_t keep[MAX_FX_INST] = {0};
     uint8_t is_new[256] = {0}; /* per cue record: not running yet */
+    int16_t inst_of[256];      /* per cue record: its running instance */
+    for (uint32_t r = 0; r < 256; r++)
+        inst_of[r] = -1;
 
     /* effects the cue has that already run on exactly these channels:
      * keep running (phase kept), parameters fade to the cue's */
@@ -522,6 +525,7 @@ void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms)
                 continue;
             keep[i] = 1;
             is_new[r] = 0;
+            inst_of[r] = (int16_t)i;
             fade_params(x, now, f->params, time_ms);
             if (e->fx[f->slot].info.retrigger)
                 x->start_ms = now; /* every Go fires it again */
@@ -559,7 +563,31 @@ void engine_fx_goto(show_engine_t *e, const cue_t *c, uint32_t time_ms)
         x->start_ms = now;
         x->lvl_from = 0;
         set_level(x, now, 1000, time_ms);
+        inst_of[r] = (int16_t)(e->n_fxi - 1);
     }
+
+    /* the cue's stacking order: effects fading out underneath, then the cue's
+     * in the order it recorded them, kept ones included (a layer recorded
+     * after a look stays on top of it whatever ran before) */
+    static fx_inst_t order[MAX_FX_INST];
+    uint8_t used[MAX_FX_INST] = {0};
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+        if (e->fxi[i].stopping)
+        {
+            order[k++] = e->fxi[i];
+            used[i] = 1;
+        }
+    for (uint32_t r = 0; r < c->n_fx && r < 256; r++)
+        if (inst_of[r] >= 0 && !used[inst_of[r]])
+        {
+            order[k++] = e->fxi[inst_of[r]];
+            used[inst_of[r]] = 1;
+        }
+    for (uint32_t i = 0; i < e->n_fxi; i++)
+        if (!used[i])
+            order[k++] = e->fxi[i];
+    memcpy(e->fxi, order, k * sizeof(fx_inst_t));
     e->fx_manual = 0;
 }
 

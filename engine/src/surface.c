@@ -184,6 +184,7 @@ static void button(surface_t *s, show_engine_t *e, uint32_t note, int down)
     case MC_FFWD: s->io.line(s->io.ctx, (char[]){TOK_NEXT, 0}); break;
     case MC_REWIND: s->io.line(s->io.ctx, (char[]){TOK_PREV, 0}); break;
     case MC_PLAY: s->io.line(s->io.ctx, (char[]){TOK_BUMP, 0}); break;
+    case MC_F1: s->io.line(s->io.ctx, HIT_LINE); break;
     case MC_STOP:
     {
         uint8_t b[2] = {LO_BLACKOUT, (uint8_t)!e->blackout};

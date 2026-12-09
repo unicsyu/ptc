@@ -908,3 +908,32 @@ Asked in chat after the baseline (the pars following the background videos) look
 - **The hit is Bump Cue 99** (`HIT_LINE`), on F11 and the X-Touch's F1. A show keeps whatever it wants as its hit in cue 99; bumping adds its effects on top until the next Goto, and each bump fires them again. Decided by Claude, not objected to.
 - **A Goto restores the cue's stacking order.** Effects a cue keeps running used to keep their old place in the stack, so a layer recorded on top of a look (the rave layer's white strobe over the look's colors) ended up under the next track's look when it was already running from the previous track. Now effects fading out go underneath and the cue's effects follow in the order it recorded them, kept ones included. Phases and parameter fades are unchanged. Decided by Claude, as the fix for the case above.
 - **Tempo, follow-up:** the DJ plays the whole set at about 128 BPM and isn't expected to change it. Every look and the rave layer now follow the show's tempo (their `bpm` parameter is 0) instead of each track's own, and `make show` saves the show at 128, so it is in time before anyone taps. Tap tempo (F9 / Click) and Shift+jog stay, to adjust on the fly. The practice page plays each video at 128 (its own tempo stretched); the cue sheet's times stay on each video's own clock.
+
+---
+
+# HDMI on the Pi: can main.bin afford the GUI? (2026-12-09)
+
+Asked in chat: does the Pi render to HDMI (no: `render_put_pixel` was a stub, `lib/src/fb.c` unused), can it, and is there CPU for it. Measured with `pos/hdmitest.c` (`make -C pos hdmitest`), which embeds `shows/SHOW20.PTC` (73 cues, 20 effects), on the bench Pi, output read on the mini UART, the screen checked through an HDMI capture card. Numbers below are with the caches as `main.bin` has them (instruction cache and branch prediction on, data cache off), then with the data cache on (MMU, framebuffer sections uncached) for comparison.
+
+**The engine alone.** Every cue for 2 simulated seconds of 5 ms ticks: 22% of the CPU over the whole show, 26% on the busiest cue (7.5.1), longest tick 6.4 ms (an effect frame). Data cache on: 3.6%, 4.5%, 2.0 ms.
+
+**Full redraws do not fit.** `gui_render` into a RAM buffer takes 113 ms; copying the frame to the framebuffer 120 ms; comparing it with what is on screen (the row cache the host uses) 148 ms, more than copying, because both buffers are read uncached. A live loop (tick every 5 ms, a frame every 100 ms) managed 114 of 3000 ticks in 15 s, up to 257 ms late. Data cache on: 31 / 44 / 47 ms, ticks still up to 75 ms late. Rejected.
+
+**Damage tracking fits, without the data cache.** `gui/src/gui_damage.c`: the two drawing primitives record ops, each 32x16 tile is hashed from the ops touching it, and only tiles whose hash changed are redrawn, clipped, from a per-tile op index; nothing is read back from the screen. Dirty tiles are drawn between ticks in slices of at most 1 ms. Decided by Claude after the full-redraw numbers; the user asked for it ("know which part of the UI needs to be updated").
+
+| SHOW20, data cache off | Live tab, cues changing every 2 s | Cue List, Ctrl+F x3 / Ctrl+B x3 every 250 ms |
+|---|---|---|
+| recording a frame (GUI logic + hashing) | 3.4 ms (281 ops) | 5.6 ms (685 ops) |
+| dirty tiles per frame (of 1800) | 34 | 28 |
+| engine ticks in 15 s (3000 expected) | 3000, latest 3 ms, none over 5 ms | 3001, latest 5 ms, none over 5 ms |
+| CPU busy (engine + GUI) | 26.6% | 29.3% |
+| page fully on screen after the key | | 24 ms average, 211 ms at most |
+
+- A whole-screen redraw (tab switch) is 1800 tiles, 34 ms of drawing (18 us a tile), spread over the slices; an unchanged frame draws nothing (3.3 ms to record).
+- Recording is the only part that cannot be split, so it bounds how late a tick can be (about 5.6 ms on the busiest page). DMX output never stops (DMA); a late tick only delays the next values, and effects are computed every 30 ms anyway.
+- Most of a scroll's tiles do not change: the cue list's Time and Values columns read the same from row to row.
+- The 211 ms worst case is screen latency (a key just after a frame was recorded waits for the next one), not output delay; recording on a key instead of on the 100 ms timer would remove it.
+- Data cache on, for comparison: 0.7 ms (Live) and 1.1 ms (Cue List) per frame, 4.9% / 5.3% busy, no late ticks. Not needed for HDMI; it would mean mapping every DMA and mailbox buffer uncached, so it stays off.
+- **Overscan:** the firmware shrank the picture inside a black frame; `framebuffer_init()` now sets the overscan to 0 in its request (tag 0x4800a). The framebuffer is 1280x720 (the GUI's size); the HDMI mode the firmware picks (probably 1080p from the capture card's EDID) scales it.
+- Correctness: `tests/guishot` compares the damage renderer with a full render after every line and key of the demo walkthrough, including frames left half drawn; all match, and a deliberately broken renderer fails.
+- Next: `main.bin` opens the framebuffer and runs this (a read-only screen: Live, cue and next, BPM, link).

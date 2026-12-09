@@ -2,6 +2,9 @@
 #include "font.h"
 #include <stdint.h>
 #include "gui_config.h"
+#include "gui_damage.h"
+
+gui_damage_t *gui_rec; /* set: record ops instead of drawing (gui_damage.c) */
 
 /* EOS-like 16-color palette: SGR 30-37, then 90-97. */
 static const uint32_t palette[16] = {
@@ -18,12 +21,29 @@ uint32_t gui_palette(int sgr)
     return palette[15];
 }
 
+static unsigned char glyph_code(unsigned char uc)
+{
+    return uc < 0x20 || uc > 0x7f ? '?' : uc;
+}
+
+static const char *glyph(unsigned char uc)
+{
+    return gui_font + (glyph_code(uc) - 0x20) * GUI_FONT_H + 2; /* skip metadata */
+}
+
 void gui_draw_char(char c, int x, int y, uint32_t color_code)
 {
-    unsigned char uc = (unsigned char)c;
-    if (uc < 0x20 || uc > 0x7f)
-        uc = '?';
-    const char *map = gui_font + (uc - 0x20) * GUI_FONT_H + 2; /* skip metadata */
+    const char *map = glyph((unsigned char)c);
+    if (gui_rec)
+    {
+        for (int i = 0; i < GUI_FONT_H; i++)
+            if (map[i]) /* a blank glyph (space) draws nothing */
+            {
+                gui_damage_op(gui_rec, glyph_code((unsigned char)c), x, y, GUI_FONT_W, GUI_FONT_H, color_code);
+                break;
+            }
+        return;
+    }
     for (int i = 0; i < GUI_FONT_H; i++)
     {
         unsigned bits = (unsigned char)map[i];
@@ -37,9 +57,46 @@ void gui_draw_char(char c, int x, int y, uint32_t color_code)
 
 void gui_draw_rect(int x, int y, int width, int height, uint32_t color_code)
 {
+    if (gui_rec)
+    {
+        gui_damage_op(gui_rec, 0, x, y, width, height, color_code);
+        return;
+    }
     for (int i = 0; i < height; i++)
         for (int j = 0; j < width; j++)
             render_put_pixel(x + j, y + i, color_code);
+}
+
+/* The two primitives' pixels, clipped to [cx0, cx1) x [cy0, cy1). */
+void gui_raster_rect(uint32_t *fb, int pitch, int cx0, int cy0, int cx1, int cy1, int x, int y, int w, int h,
+                     uint32_t color)
+{
+    int x0 = x > cx0 ? x : cx0, y0 = y > cy0 ? y : cy0;
+    int x1 = x + w < cx1 ? x + w : cx1, y1 = y + h < cy1 ? y + h : cy1;
+    for (int r = y0; r < y1; r++)
+    {
+        uint32_t *p = fb + r * pitch;
+        for (int c = x0; c < x1; c++)
+            p[c] = color;
+    }
+}
+
+void gui_raster_char(uint32_t *fb, int pitch, int cx0, int cy0, int cx1, int cy1, unsigned char c, int x, int y,
+                     uint32_t color)
+{
+    const char *map = glyph(c);
+    int i0 = cy0 - y > 0 ? cy0 - y : 0, i1 = cy1 - y < GUI_FONT_H ? cy1 - y : GUI_FONT_H;
+    int j0 = cx0 - x > 0 ? cx0 - x : 0, j1 = cx1 - x < GUI_FONT_W ? cx1 - x : GUI_FONT_W;
+    for (int i = i0; i < i1; i++)
+    {
+        unsigned bits = (unsigned char)map[i];
+        if (!bits)
+            continue;
+        uint32_t *p = fb + (y + i) * pitch + x;
+        for (int j = j0; j < j1; j++)
+            if ((bits >> ((GUI_FONT_W - 1) - j)) & 1u)
+                p[j] = color;
+    }
 }
 
 void gui_draw_frame(int x, int y, int width, int height, uint32_t color_code)

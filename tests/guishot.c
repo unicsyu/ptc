@@ -15,6 +15,11 @@
  *   link STATE [uptime_ms dmx_hz]   offline booting syncing online
  *   shot NAME       write OUTDIR/NAME.ppm (OUTDIR defaults to ".")
  * Load Effect reads <script dir>/fx/NN-*.lua.
+ *
+ * After every line (and every typed key) it also checks the damage renderer
+ * (gui_damage.h) against a full render: the screen kept by redrawing only
+ * dirty tiles must match pixel for pixel. Every other check flushes only a
+ * few tiles first, so tiles left dirty across frames are covered too.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +31,7 @@
 #include "keys.h"
 #include "gui_config.h"
 #include "gui_engine.h"
+#include "gui_damage.h"
 #include "fxdir.h"
 
 static uint32_t fb[RAW_FB_W * RAW_FB_H];
@@ -46,6 +52,40 @@ void render_put_pixel(int x, int y, uint32_t color)
 {
     if ((unsigned)x < RAW_FB_W && (unsigned)y < RAW_FB_H)
         fb[y * RAW_FB_W + x] = color;
+}
+
+static uint32_t screen[RAW_FB_W * RAW_FB_H]; /* kept by the damage renderer */
+static gui_damage_t dmg;
+static int checks, partial;
+static uint64_t tiles_drawn;
+
+static void damage_check(const char *where)
+{
+    gui_render(&gui, &eng, &cl); /* the reference, into fb */
+    gui_damage_begin(&dmg);
+    gui_render(&gui, &eng, &cl);
+    gui_damage_end(&dmg);
+    if (dmg.overflow)
+    {
+        printf("%s: damage: too many ops (%u)\n", where, dmg.n_ops);
+        failures++;
+        return;
+    }
+    if (++partial % 2) /* leave most of it dirty for the next frame */
+    {
+        tiles_drawn += gui_damage_flush(&dmg, 7);
+        return;
+    }
+    tiles_drawn += gui_damage_flush(&dmg, GD_TILES);
+    checks++;
+    for (int i = 0; i < RAW_FB_W * RAW_FB_H; i++)
+        if (screen[i] != fb[i])
+        {
+            printf("%s: damage: pixel (%d, %d) is %06x, a full render gives %06x\n", where, i % RAW_FB_W,
+                   i / RAW_FB_W, screen[i], fb[i]);
+            failures++;
+            return;
+        }
 }
 
 static void shot(const char *name)
@@ -135,6 +175,7 @@ int main(int argc, char **argv)
     cmdline_init(&cl);
     gui_init(&gui);
     engine_tick(&eng, now);
+    gui_damage_init(&dmg, screen, RAW_FB_W);
 
     char line[1024];
     int ln = 0;
@@ -161,7 +202,12 @@ int main(int argc, char **argv)
         else if (!strncmp(line, "type ", 5))
         {
             for (const char *p = line + 5; *p; p++)
+            {
                 press((unsigned char)*p);
+                char where[1100];
+                snprintf(where, sizeof where, "%s:%d '%c'", argv[1], ln, *p);
+                damage_check(where);
+            }
         }
         else if (!strncmp(line, "key ", 4))
         {
@@ -214,8 +260,13 @@ int main(int argc, char **argv)
             printf("%s:%d: unknown line '%s'\n", argv[1], ln, line);
             failures++;
         }
+        char where[1100];
+        snprintf(where, sizeof where, "%s:%d", argv[1], ln);
+        damage_check(where);
     }
     fclose(f);
+    printf("damage: %d frames matched a full render (%llu tiles drawn, %d per frame on average, of %d)\n",
+           checks, (unsigned long long)tiles_drawn, partial ? (int)(tiles_drawn / (uint64_t)partial) : 0, GD_TILES);
     engine_reset(&eng);
     return failures ? 1 : 0;
 }

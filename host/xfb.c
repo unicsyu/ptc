@@ -42,6 +42,7 @@ static int fb_scale = 2;
 
 // ---- your ported program's entry points ----
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame);
+static void blit_rows(int y0, int y1);
 static void app_key(XKeyEvent *ev);
 static void app_keycode(int key);
 static int script_step(uint32_t now);
@@ -54,6 +55,12 @@ static xtouch_t xt = {.fd = -1};
 static const char *key_script; /* --keys */
 static const char *shot_dir = ".";
 
+/* The GUI draws into raw[] at 1x. Each frame, only the rows that changed
+ * since the last upload (shown[]) are scaled into the shared image and sent,
+ * and never while X is still reading the previous upload: sending the whole
+ * 2560x1440 window 60 times a second kept Xorg and the compositor busy and
+ * dropped the desktop's frame rate. */
+static uint32_t raw[RAW_FB_W * RAW_FB_H], shown[RAW_FB_W * RAW_FB_H];
 uint32_t *gui_fb;
 int pitch_px;
 
@@ -311,6 +318,9 @@ int main(int argc, char **argv)
     gui_fb = fb;
     pitch_px = img->bytes_per_line / 4; // may exceed HOST_FB_W; don't assume
 
+    int shm_done = use_shm ? XShmGetEventBase(dpy) + ShmCompletion : -1;
+    int put_pending = 0; /* an XShmPutImage X hasn't finished reading */
+    int full = 1;        /* send everything (first frame, Expose) */
     uint64_t frame = 0;
     int running = 1;
     while (running)
@@ -328,6 +338,13 @@ int main(int argc, char **argv)
                 if ((Atom)e.xclient.data.l[0] == wm_delete)
                     running = 0;
                 break;
+            case Expose:
+                full = 1;
+                break;
+            default:
+                if (e.type == shm_done)
+                    put_pending = 0;
+                break;
             }
         }
 
@@ -343,11 +360,33 @@ int main(int argc, char **argv)
         if (!script_step(now))
             running = 0;
 
-        if (use_shm)
-            XShmPutImage(dpy, win, gc, img, 0, 0, 0, 0, HOST_FB_W, HOST_FB_H, False);
-        else
-            XPutImage(dpy, win, gc, img, 0, 0, 0, 0, HOST_FB_W, HOST_FB_H);
-        XFlush(dpy);
+        if (!put_pending)
+        {
+            int y0 = 0, y1 = RAW_FB_H; /* changed rows [y0, y1) */
+            if (!full)
+            {
+                size_t row = sizeof(raw[0]) * RAW_FB_W;
+                while (y0 < RAW_FB_H && !memcmp(raw + y0 * RAW_FB_W, shown + y0 * RAW_FB_W, row))
+                    y0++;
+                while (y1 > y0 && !memcmp(raw + (y1 - 1) * RAW_FB_W, shown + (y1 - 1) * RAW_FB_W, row))
+                    y1--;
+            }
+            full = 0;
+            if (y0 < y1)
+            {
+                memcpy(shown + y0 * RAW_FB_W, raw + y0 * RAW_FB_W, sizeof(raw[0]) * RAW_FB_W * (y1 - y0));
+                blit_rows(y0, y1);
+                int sy = y0 * fb_scale, sh = (y1 - y0) * fb_scale;
+                if (use_shm)
+                {
+                    XShmPutImage(dpy, win, gc, img, 0, sy, 0, sy, HOST_FB_W, sh, True);
+                    put_pending = 1;
+                }
+                else
+                    XPutImage(dpy, win, gc, img, 0, sy, 0, sy, HOST_FB_W, sh);
+                XFlush(dpy);
+            }
+        }
 
         struct timespec ts = {0, 16 * 1000 * 1000}; // crude ~60 Hz pacing
         nanosleep(&ts, NULL);
@@ -366,14 +405,27 @@ void render_put_pixel(int x, int y, uint32_t color)
 {
     if ((unsigned)x >= RAW_FB_W || (unsigned)y >= RAW_FB_H)
         return;
-    if (fb_scale == 1)
+    raw[y * RAW_FB_W + x] = color;
+}
+
+/* Scale rows [y0, y1) of raw[] into the window image. */
+static void blit_rows(int y0, int y1)
+{
+    for (int y = y0; y < y1; y++)
     {
-        gui_fb[y * pitch_px + x] = color;
-        return;
+        const uint32_t *src = raw + y * RAW_FB_W;
+        uint32_t *dst = gui_fb + y * fb_scale * pitch_px;
+        if (fb_scale == 1)
+            memcpy(dst, src, sizeof(raw[0]) * RAW_FB_W);
+        else
+        {
+            for (int x = 0; x < RAW_FB_W; x++)
+                for (int k = 0; k < fb_scale; k++)
+                    dst[x * fb_scale + k] = src[x];
+            for (int k = 1; k < fb_scale; k++)
+                memcpy(dst + k * pitch_px, dst, sizeof(dst[0]) * RAW_FB_W * fb_scale);
+        }
     }
-    for (int dy = y * fb_scale; dy < (y + 1) * fb_scale; dy++)
-        for (int dx = x * fb_scale; dx < (x + 1) * fb_scale; dx++)
-            gui_fb[dy * pitch_px + dx] = color;
 }
 
 static void app_render(uint32_t *fb, int w, int h, int pitch_px, uint64_t frame)
@@ -548,7 +600,7 @@ static void write_shot(const char *name)
     for (int y = 0; y < RAW_FB_H; y++)
         for (int x = 0; x < RAW_FB_W; x++)
         {
-            uint32_t c = gui_fb[y * fb_scale * pitch_px + x * fb_scale];
+            uint32_t c = raw[y * RAW_FB_W + x];
             unsigned char px[3] = {c >> 16, c >> 8, c};
             fwrite(px, 1, 3, f);
         }

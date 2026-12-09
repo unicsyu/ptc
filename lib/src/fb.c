@@ -17,7 +17,7 @@
 #define MBOX_CH_PROP 8
 #define ARM_TO_GPU_BUS(addr) ((addr) | 0x40000000)
 
-__attribute__((aligned(16))) volatile uint32_t mbox[36];
+__attribute__((aligned(16))) volatile uint32_t mbox[40];
 
 static int mailbox_call(uint8_t channel)
 {
@@ -50,49 +50,29 @@ uint32_t pitch;
 
 volatile uint32_t *framebuffer_init()
 {
-
-    mbox[0] = 30 * 4;
+    /* one property request; each tag: id, value size, request code, values */
+    static const uint32_t req[] = {
+        0x48003, 8, 8, 1280, 720,    /* set physical size */
+        0x48004, 8, 8, 1280, 720,    /* set virtual size */
+        0x48005, 4, 4, 32,           /* set depth */
+        0x48006, 4, 4, 1,            /* set pixel order: RGB */
+        0x4800a, 16, 16, 0, 0, 0, 0, /* set overscan (top, bottom, left, right): none, so no black frame */
+        0x40001, 8, 4, 16, 0,        /* allocate the framebuffer (alignment in, address out) */
+        0x40008, 4, 0, 0,            /* get pitch */
+        0,                           /* end tag */
+    };
+    const uint32_t n = sizeof(req) / sizeof(req[0]);
+    mbox[0] = (n + 2) * 4;
     mbox[1] = 0;
-
-    mbox[2] = 0x48003; // set physical size
-    mbox[3] = 8;
-    mbox[4] = 8;
-    mbox[5] = 1280;
-    mbox[6] = 720;
-
-    mbox[7] = 0x48004; // set virtual size
-    mbox[8] = 8;
-    mbox[9] = 8;
-    mbox[10] = 1280;
-    mbox[11] = 720;
-
-    mbox[12] = 0x48005; // set depth
-    mbox[13] = 4;
-    mbox[14] = 4;
-    mbox[15] = 32;
-
-    mbox[16] = 0x48006; // set pixel order
-    mbox[17] = 4;
-    mbox[18] = 4;
-    mbox[19] = 1; // RGB
-
-    mbox[20] = 0x40001; // allocate framebuffer
-    mbox[21] = 8;
-    mbox[22] = 4;
-    mbox[23] = 16;
-    mbox[24] = 0;
-
-    mbox[25] = 0x40008; // get pitch
-    mbox[26] = 4;
-    mbox[27] = 0;
-    mbox[28] = 0;
-
-    mbox[29] = 0;
+    for (uint32_t i = 0; i < n; i++)
+        mbox[2 + i] = req[i];
 
     mailbox_call(MBOX_CH_PROP);
 
-    fb = (volatile uint32_t *)(mbox[23] & 0x3FFFFFFF);
-    pitch = mbox[28];
+    /* the allocate tag's address and the pitch tag's value */
+    uint32_t alloc = 2 + 5 + 5 + 4 + 4 + 7, pch = alloc + 5;
+    fb = (volatile uint32_t *)(mbox[alloc + 3] & 0x3FFFFFFF);
+    pitch = mbox[pch + 3];
     return fb;
 }
 
